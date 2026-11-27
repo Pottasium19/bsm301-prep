@@ -2941,7 +2941,11 @@
         accuracy
       });
       persistUserState();
-
+     if (typeof saveCloudQuizResult === "function") {
+        const scope = document.getElementById("quizScopeSelect")?.value || "FULL";
+        const solvedIds = qz.items.filter((item, idx) => qz.answers[idx] === item.answerIndex).map((item) => item.qId);
+        saveCloudQuizResult(scope, correct, qz.items.length, accuracy, solvedIds);
+      }
       document.getElementById("quizActiveContainer").classList.add("hidden");
       const resBox = document.getElementById("quizResultsContainer");
       resBox.classList.remove("hidden");
