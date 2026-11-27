@@ -1,12 +1,14 @@
 // =========================================================================
-// SUPABASE BACKEND + 4-TAB UI CONTROLLER (BS-M301)
+// SUPABASE BACKEND + AUTHENTICATION & UI CONTROLLER (BS-M301)
 // Preserves all 120 questions, solutions, formulas, quizzes & mock tests
 // =========================================================================
 
 const sbState = {
   user: null,
+  isGuest: false,
   profile: null,
   progressMap: {},      // key: `${item_type}_${item_id}` -> { is_bookmarked, is_completed }
+  quizHistory: [],      // registered user's saved quiz attempts from Supabase
   submissions: [],      // all approved submissions + user's own submissions
   comments: [],         // all comments joined with profile full_name
   pyqYearFilter: "ALL",
@@ -15,28 +17,75 @@ const sbState = {
   pyqSearch: "",
   practiceSubMode: "QUESTIONS", // QUESTIONS | QUIZ | MOCK
   notesSubMode: "NOTES",        // NOTES | FORMULAS
-  profileSubTab: "COMPLETED_Q"  // COMPLETED_Q | BOOKMARKED | COMPLETED_PYQ | CONTRIBUTIONS
+  profileSubTab: "COMPLETED_Q"  // COMPLETED_Q | BOOKMARKED | COMPLETED_PYQ | QUIZ_HISTORY | CONTRIBUTIONS
 };
 
-// 1. INITIALIZE SUPABASE SESSION & DATA
+function isRegisteredUser() {
+  return Boolean(sbState.user && !sbState.user.is_anonymous);
+}
+
+// 1. INITIALIZE SUPABASE SESSION & AUTH LISTENER
 async function initSupabaseApp() {
   if (typeof supabaseClient === "undefined") {
     console.error("supabaseClient not loaded. Check supabase-config.js");
     return;
   }
 
+  buildFourTabShell();
+
   const { data: { session } } = await supabaseClient.auth.getSession();
   sbState.user = session?.user || null;
+  sbState.isGuest = Boolean(sbState.user?.is_anonymous);
 
-  supabaseClient.auth.onAuthStateChange(async (_event, newSession) => {
+  supabaseClient.auth.onAuthStateChange(async (event, newSession) => {
     sbState.user = newSession?.user || null;
+    sbState.isGuest = Boolean(sbState.user?.is_anonymous);
+
+    if (event === "PASSWORD_RECOVERY") {
+      openSupabaseAuthModal("RESET");
+      return;
+    }
+
     await loadAllBackendData();
+
+    if (event === "SIGNED_IN" && isRegisteredUser()) {
+      closeAuthModal();
+      redirectToExistingDashboard();
+      return;
+    }
+
     renderCurrentFourTabView();
   });
 
   await loadAllBackendData();
-  buildFourTabShell();
-  navigateFourTab("practice");
+
+  // If no active session exists yet, show the Sign In / Continue as Guest modal
+  if (!sbState.user && !window.location.hash.includes("type=recovery")) {
+    navigateFourTab("practice");
+    openSupabaseAuthModal("LOGIN");
+  } else if (isRegisteredUser()) {
+    redirectToExistingDashboard();
+  } else {
+    navigateFourTab("practice");
+  }
+}
+
+function redirectToExistingDashboard() {
+  // Hide sub-switchers from the 4-tab bar and open the existing Student Dashboard view
+  const pSw = document.getElementById("practiceSubSwitcher");
+  const nSw = document.getElementById("notesSubSwitcher");
+  if (pSw) pSw.classList.add("hidden");
+  if (nSw) nSw.classList.add("hidden");
+
+  document.querySelectorAll(".tab4-btn").forEach((btn) => {
+    btn.className = "tab4-btn px-4 py-2 rounded-xl font-semibold text-xs sm:text-sm text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition";
+  });
+
+  if (typeof navigate === "function") {
+    navigate("dashboard");
+  } else {
+    navigateFourTab("profile");
+  }
 }
 
 async function loadAllBackendData() {
@@ -54,14 +103,32 @@ async function loadAllBackendData() {
     .order("created_at", { ascending: true });
   sbState.comments = comms || [];
 
-  if (sbState.user) {
-    // Load student profile
-    const { data: prof } = await supabaseClient
+  if (isRegisteredUser()) {
+    // Ensure profile exists & load it
+    let { data: prof } = await supabaseClient
       .from("profiles")
       .select("*")
       .eq("id", sbState.user.id)
-      .single();
-    sbState.profile = prof || null;
+      .maybeSingle();
+
+    if (!prof) {
+      const defaultName = sbState.user.user_metadata?.full_name || (sbState.user.email ? sbState.user.email.split("@")[0] : "Student");
+      const { data: inserted } = await supabaseClient
+        .from("profiles")
+        .upsert({ id: sbState.user.id, full_name: defaultName })
+        .select("*")
+        .maybeSingle();
+      prof = inserted || { id: sbState.user.id, full_name: defaultName };
+    }
+    sbState.profile = prof;
+
+    // Sync student name with existing dashboard state
+    if (typeof appState !== "undefined") {
+      appState.student = {
+        name: prof.full_name || sbState.user.email,
+        dept: prof.department || "B.Tech 3rd Sem"
+      };
+    }
 
     // Load personal bookmarks & completed items
     const { data: prog } = await supabaseClient
@@ -75,9 +142,27 @@ async function loadAllBackendData() {
       if (row.is_bookmarked) appState.bookmarks.add(row.item_id);
       if (row.is_completed) appState.completed.add(row.item_id);
     });
+
+    // Load registered user's quiz history
+    const { data: qHist } = await supabaseClient
+      .from("quiz_history")
+      .select("*")
+      .order("created_at", { ascending: false });
+    sbState.quizHistory = qHist || [];
+    if (typeof appState !== "undefined" && sbState.quizHistory.length > 0) {
+      appState.quizHistory = sbState.quizHistory.map((h) => ({
+        date: new Date(h.created_at).toLocaleDateString(),
+        score: `${h.score}/${h.total_questions}`,
+        accuracy: h.accuracy
+      }));
+    }
   } else {
     sbState.profile = null;
     sbState.progressMap = {};
+    sbState.quizHistory = [];
+    if (typeof appState !== "undefined") {
+      appState.student = sbState.isGuest ? { name: "Guest Student", dept: "Guest Mode" } : null;
+    }
   }
   updateHeaderAuthButton();
 }
@@ -85,17 +170,22 @@ async function loadAllBackendData() {
 function updateHeaderAuthButton() {
   const btn = document.getElementById("authBtn");
   if (!btn) return;
-  if (sbState.user) {
-    const name = sbState.profile?.full_name || sbState.user.email.split("@")[0];
+
+  if (isRegisteredUser()) {
+    const fallback = sbState.user.email ? sbState.user.email.split("@")[0] : "Student";
+    const name = sbState.profile?.full_name || fallback;
     btn.textContent = `👤 ${name}`;
-    btn.onclick = () => navigateFourTab("profile");
+    btn.onclick = () => redirectToExistingDashboard();
+  } else if (sbState.isGuest) {
+    btn.textContent = "🕵️ Guest Mode (Sign In)";
+    btn.onclick = () => openSupabaseAuthModal("LOGIN");
   } else {
     btn.textContent = "Student Sign In";
-    btn.onclick = () => openSupabaseAuthModal();
+    btn.onclick = () => openSupabaseAuthModal("LOGIN");
   }
 }
 
-// 2. BUILD THE 4 MAIN TABS UI SHELL
+// 2. BUILD THE 4 MAIN TABS UI SHELL & COMPLETE AUTH MODAL
 function buildFourTabShell() {
   const nav = document.getElementById("mainNav");
   nav.innerHTML = `
@@ -110,6 +200,9 @@ function buildFourTabShell() {
     </button>
     <button data-tab="notes" onclick="navigateFourTab('notes')" class="tab4-btn px-4 py-2 rounded-xl font-bold text-xs sm:text-sm transition">
       4. Notes
+    </button>
+    <button data-tab="dashboard" onclick="redirectToExistingDashboard()" class="tab4-btn px-4 py-2 rounded-xl font-bold text-xs sm:text-sm transition">
+      5. Dashboard
     </button>
   `;
 
@@ -132,40 +225,81 @@ function buildFourTabShell() {
     mainEl.appendChild(profSec);
   }
 
-  // Upgrade Auth Modal to Real Supabase Email/Password Login & Signup
+  // Complete Authentication Modal (Sign In, Register, Forgot Password, Reset Password, Guest Login)
   const authModal = document.getElementById("authModal");
   authModal.innerHTML = `
     <div class="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-4">
       <div class="flex items-center justify-between">
-        <h3 class="font-extrabold text-base text-slate-900 dark:text-white">MAKAUT Student Account</h3>
-        <button onclick="closeAuthModal()" class="text-slate-400 hover:text-slate-700 font-bold">✕</button>
+        <div>
+          <h3 id="sbAuthModalTitle" class="font-extrabold text-base text-slate-900 dark:text-white">MAKAUT Student Account</h3>
+          <p class="text-[11px] text-slate-500">Sign in to sync progress, or continue freely as a Guest.</p>
+        </div>
+        <button onclick="closeAuthModal()" class="text-slate-400 hover:text-slate-700 font-bold text-sm">✕</button>
       </div>
-      <div class="grid grid-cols-2 gap-2 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold">
-        <button id="tabLoginMode" onclick="switchAuthTab('LOGIN')" class="py-1.5 rounded-lg bg-white dark:bg-slate-900 text-indigo-600 shadow-sm">Sign In</button>
-        <button id="tabSignupMode" onclick="switchAuthTab('SIGNUP')" class="py-1.5 rounded-lg text-slate-600 dark:text-slate-300">Create Account</button>
+
+      <!-- Mode Switcher (Hidden during Forgot/Reset Password) -->
+      <div id="sbAuthModeTabs" class="grid grid-cols-2 gap-2 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold">
+        <button type="button" id="tabLoginMode" onclick="switchAuthTab('LOGIN')" class="py-1.5 rounded-lg bg-white dark:bg-slate-900 text-indigo-600 shadow-sm">Sign In</button>
+        <button type="button" id="tabSignupMode" onclick="switchAuthTab('SIGNUP')" class="py-1.5 rounded-lg text-slate-600 dark:text-slate-300">Create Account</button>
       </div>
+
       <form id="sbAuthForm" onsubmit="handleSupabaseAuthSubmit(event)" class="space-y-3">
         <input type="hidden" id="sbAuthMode" value="LOGIN" />
+
         <div id="signupNameGroup" class="hidden">
           <label class="block text-xs font-semibold mb-1">Full Name</label>
           <input id="sbFullName" type="text" placeholder="e.g., Ananya Sen"
             class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs" />
         </div>
-        <div>
+
+        <div id="sbEmailGroup">
           <label class="block text-xs font-semibold mb-1">Email Address</label>
-          <input id="sbEmail" type="email" required placeholder="student@example.com"
+          <input id="sbEmail" type="email" placeholder="student@example.com"
             class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs" />
         </div>
-        <div>
-          <label class="block text-xs font-semibold mb-1">Password (min 6 characters)</label>
-          <input id="sbPassword" type="password" required minlength="6" placeholder="••••••••"
+
+        <div id="sbPasswordGroup">
+          <div class="flex items-center justify-between mb-1">
+            <label id="sbPasswordLabel" class="block text-xs font-semibold">Password (min 6 characters)</label>
+            <button type="button" id="forgotPasswordLink" onclick="switchAuthTab('FORGOT')"
+              class="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline">
+              Forgot password?
+            </button>
+          </div>
+          <input id="sbPassword" type="password" minlength="6" placeholder="••••••••"
             class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs" />
         </div>
+
+        <div id="sbConfirmPasswordGroup" class="hidden">
+          <label class="block text-xs font-semibold mb-1">Confirm New Password</label>
+          <input id="sbConfirmPassword" type="password" minlength="6" placeholder="••••••••"
+            class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs" />
+        </div>
+
         <p id="sbAuthError" class="hidden text-xs text-rose-600 font-semibold"></p>
-        <button type="submit" id="sbAuthSubmitBtn" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs">
+        <p id="sbAuthSuccess" class="hidden text-xs text-emerald-600 font-semibold"></p>
+
+        <button type="submit" id="sbAuthSubmitBtn" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs transition">
           Sign In
         </button>
+
+        <div id="backToLoginRow" class="hidden text-center">
+          <button type="button" onclick="switchAuthTab('LOGIN')" class="text-xs font-semibold text-slate-500 hover:text-indigo-600">
+            ← Back to Sign In
+          </button>
+        </div>
       </form>
+
+      <!-- Divider & Guest Login -->
+      <div id="guestLoginSection" class="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+        <button type="button" onclick="handleGuestLogin()" id="sbGuestBtn"
+          class="w-full py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 font-bold text-xs transition">
+          🕵️ Continue as Guest (Practice, Quizzes & Notes)
+        </button>
+        <p class="text-[11px] text-center text-slate-400">
+          Guests can access all practice questions, quizzes & notes. Register anytime to save progress and quiz history.
+        </p>
+      </div>
     </div>
   `;
 }
@@ -177,11 +311,54 @@ function openSupabaseAuthModal(mode = "LOGIN") {
 
 function switchAuthTab(mode) {
   document.getElementById("sbAuthMode").value = mode;
-  document.getElementById("sbAuthError").classList.add("hidden");
+  const errEl = document.getElementById("sbAuthError");
+  const okEl = document.getElementById("sbAuthSuccess");
+  errEl.classList.add("hidden");
+  okEl.classList.add("hidden");
+
+  const isLogin = mode === "LOGIN";
   const isSignup = mode === "SIGNUP";
+  const isForgot = mode === "FORGOT";
+  const isReset = mode === "RESET";
+
+  document.getElementById("sbAuthModeTabs").classList.toggle("hidden", isForgot || isReset);
   document.getElementById("signupNameGroup").classList.toggle("hidden", !isSignup);
-  document.getElementById("sbAuthSubmitBtn").textContent = isSignup ? "Register Student Account" : "Sign In";
-  document.getElementById("tabLoginMode").className = !isSignup
+  document.getElementById("sbEmailGroup").classList.toggle("hidden", isReset);
+  document.getElementById("sbPasswordGroup").classList.toggle("hidden", isForgot);
+  document.getElementById("sbConfirmPasswordGroup").classList.toggle("hidden", !isReset);
+  document.getElementById("forgotPasswordLink").classList.toggle("hidden", !isLogin);
+  document.getElementById("backToLoginRow").classList.toggle("hidden", !isForgot);
+  document.getElementById("guestLoginSection").classList.toggle("hidden", isReset);
+
+  const emailInput = document.getElementById("sbEmail");
+  const passInput = document.getElementById("sbPassword");
+  const confirmInput = document.getElementById("sbConfirmPassword");
+  emailInput.required = !isReset;
+  passInput.required = !isForgot;
+  confirmInput.required = isReset;
+
+  const titleEl = document.getElementById("sbAuthModalTitle");
+  const passLabel = document.getElementById("sbPasswordLabel");
+  const submitBtn = document.getElementById("sbAuthSubmitBtn");
+
+  if (isLogin) {
+    titleEl.textContent = "MAKAUT Student Sign In";
+    passLabel.textContent = "Password";
+    submitBtn.textContent = "Sign In & Go to Dashboard";
+  } else if (isSignup) {
+    titleEl.textContent = "Create Student Account";
+    passLabel.textContent = "Password (min 6 characters)";
+    submitBtn.textContent = "Register & Go to Dashboard";
+  } else if (isForgot) {
+    titleEl.textContent = "Reset Your Password";
+    submitBtn.textContent = "Send Password Reset Link";
+  } else if (isReset) {
+    titleEl.textContent = "Set New Password";
+    passLabel.textContent = "New Password (min 6 characters)";
+    submitBtn.textContent = "Update Password";
+  }
+
+  document.getElementById("tabLoginMode").className = isLogin
     ? "py-1.5 rounded-lg bg-white dark:bg-slate-900 text-indigo-600 shadow-sm"
     : "py-1.5 rounded-lg text-slate-600 dark:text-slate-300";
   document.getElementById("tabSignupMode").className = isSignup
@@ -194,39 +371,109 @@ async function handleSupabaseAuthSubmit(e) {
   const mode = document.getElementById("sbAuthMode").value;
   const email = document.getElementById("sbEmail").value.trim();
   const password = document.getElementById("sbPassword").value;
+  const confirmPassword = document.getElementById("sbConfirmPassword").value;
   const fullName = document.getElementById("sbFullName").value.trim();
   const errEl = document.getElementById("sbAuthError");
-  errEl.classList.add("hidden");
+  const okEl = document.getElementById("sbAuthSuccess");
+  const submitBtn = document.getElementById("sbAuthSubmitBtn");
 
-  if (mode === "SIGNUP") {
-    const { error } = await supabaseClient.auth.signUp({
-      email,
-      password,
-      options: { data: { full_name: fullName || email.split("@")[0] } }
-    });
-    if (error) {
-      errEl.textContent = error.message;
-      errEl.classList.remove("hidden");
-      return;
+  errEl.classList.add("hidden");
+  okEl.classList.add("hidden");
+  submitBtn.disabled = true;
+
+  try {
+    if (mode === "SIGNUP") {
+      // If currently signed in as guest, sign out first so a clean registered user is created
+      if (sbState.isGuest) {
+        await supabaseClient.auth.signOut();
+      }
+      const { data, error } = await supabaseClient.auth.signUp({
+        email,
+        password,
+        options: { data: { full_name: fullName || email.split("@")[0] } }
+      });
+      if (error) throw error;
+
+      if (data.session) {
+        closeAuthModal();
+        showToast("Account created & signed in!");
+        redirectToExistingDashboard();
+      } else {
+        okEl.textContent = "Account created! Please check your email inbox to confirm your account, then sign in.";
+        okEl.classList.remove("hidden");
+      }
+    } else if (mode === "LOGIN") {
+      const { error } = await supabaseClient.auth.signInWithPassword({ email, password });
+      if (error) throw error;
+      closeAuthModal();
+      showToast("Signed in successfully!");
+      redirectToExistingDashboard();
+    } else if (mode === "FORGOT") {
+      const redirectUrl = window.location.origin + window.location.pathname;
+      const { error } = await supabaseClient.auth.resetPasswordForEmail(email, {
+        redirectTo: redirectUrl
+      });
+      if (error) throw error;
+      okEl.textContent = "Password reset link sent! Check your email inbox (and spam folder).";
+      okEl.classList.remove("hidden");
+    } else if (mode === "RESET") {
+      if (password !== confirmPassword) {
+        throw new Error("Passwords do not match.");
+      }
+      const { error } = await supabaseClient.auth.updateUser({ password });
+      if (error) throw error;
+      closeAuthModal();
+      showToast("Password updated successfully!");
+      redirectToExistingDashboard();
+    }
+  } catch (err) {
+    errEl.textContent = err.message || "Authentication failed.";
+    errEl.classList.remove("hidden");
+  } finally {
+    submitBtn.disabled = false;
+  }
+}
+
+async function handleGuestLogin() {
+  const errEl = document.getElementById("sbAuthError");
+  const guestBtn = document.getElementById("sbGuestBtn");
+  errEl.classList.add("hidden");
+  guestBtn.disabled = true;
+  guestBtn.textContent = "Starting Guest Session...";
+
+  try {
+    if (!sbState.user) {
+      const { error } = await supabaseClient.auth.signInAnonymously();
+      if (error) throw error;
     }
     closeAuthModal();
-    showToast("Account created & signed in!");
-  } else {
-    const { error } = await supabaseClient.auth.signInWithPassword({ email, password });
-    if (error) {
-      errEl.textContent = error.message;
-      errEl.classList.remove("hidden");
-      return;
-    }
-    closeAuthModal();
-    showToast("Signed in successfully!");
+    showToast("Guest mode active! Practice questions, quizzes & notes unlocked.");
+    navigateFourTab("practice");
+  } catch (err) {
+    errEl.textContent = "Guest sign-in failed: " + err.message;
+    errEl.classList.remove("hidden");
+  } finally {
+    guestBtn.disabled = false;
+    guestBtn.textContent = "🕵️ Continue as Guest (Practice, Quizzes & Notes)";
   }
 }
 
 async function signOutSupabase() {
   await supabaseClient.auth.signOut();
+  sbState.user = null;
+  sbState.isGuest = false;
+  sbState.profile = null;
+  sbState.progressMap = {};
+  sbState.quizHistory = [];
+  if (typeof appState !== "undefined") {
+    appState.student = null;
+    appState.bookmarks.clear();
+    appState.completed.clear();
+  }
+  updateHeaderAuthButton();
   showToast("Signed out.");
   navigateFourTab("practice");
+  openSupabaseAuthModal("LOGIN");
 }
 
 // 3. NAVIGATION BETWEEN THE 4 MAIN TABS
@@ -251,6 +498,7 @@ function renderCurrentFourTabView() {
   if (tab === "pyqs") renderPyqTab();
   if (tab === "profile") renderProfileTab();
   if (tab === "notes") renderNotesTab();
+  if (tab === "dashboard" && typeof renderDashboard === "function") renderDashboard();
 }
 
 // =========================================================================
@@ -262,12 +510,10 @@ function setPracticeSubMode(mode) {
 }
 
 function renderPracticeTab() {
-  // Show either bank, quiz, or mock view cleanly under Tab 1
   document.getElementById("view-bank").classList.add("hidden");
   document.getElementById("view-quiz").classList.add("hidden");
   document.getElementById("view-mock").classList.add("hidden");
 
-  // Ensure sub-switcher bar exists at top of Practice tab
   let switcher = document.getElementById("practiceSubSwitcher");
   if (!switcher) {
     switcher = document.createElement("div");
@@ -288,7 +534,9 @@ function renderPracticeTab() {
         📝 70-Mark MAKAUT Mock Test
       </button>
     </div>
-    <span class="text-xs text-slate-500">All 120 questions, quizzes & mock tests preserved</span>
+    <span class="text-xs text-slate-500">
+      ${sbState.isGuest ? "Guest Mode: Practice & Quizzes unlocked (Sign in to save history)" : "All 120 questions, quizzes & mock tests preserved"}
+    </span>
   `;
 
   if (sbState.practiceSubMode === "QUIZ") {
@@ -303,7 +551,6 @@ function renderPracticeTab() {
   const bankView = document.getElementById("view-bank");
   bankView.classList.remove("hidden");
 
-  // Render category pills focused on Practice Questions (Model, Assignment, Additional Practice, or All)
   const practiceCats = [
     { id: "ALL", label: "All Questions (120)" },
     { id: "Model", label: "Model Set (14)" },
@@ -365,7 +612,6 @@ function renderPyqTab() {
         </span>
       </div>
 
-      <!-- Year Tabs -->
       <div class="flex flex-wrap gap-2">
         ${years.map((yr) => `
           <button onclick="sbState.pyqYearFilter='${yr}'; renderPyqTab();"
@@ -375,7 +621,6 @@ function renderPyqTab() {
         `).join("")}
       </div>
 
-      <!-- Secondary Filters -->
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <select onchange="sbState.pyqModuleFilter=this.value; renderPyqTab();" class="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium">
           <option value="ALL">All 6 Modules</option>
@@ -409,13 +654,11 @@ function renderEnhancedQuestionCard(q, itemType) {
   const isBookmarked = appState.bookmarks.has(q.id);
   const isCompleted = appState.completed.has(q.id);
 
-  // Filter approved handwritten answers & comments for this specific question
   const qSubmissions = sbState.submissions.filter((s) => s.item_id === q.id);
   const qComments = sbState.comments.filter((c) => c.item_id === q.id);
 
   return `
     <article class="bg-white dark:bg-slate-900 rounded-2xl border ${isCompleted ? "border-emerald-400 dark:border-emerald-700" : "border-slate-200 dark:border-slate-800"} p-5 shadow-sm space-y-4">
-      <!-- Top Metadata & Progress Buttons -->
       <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
         <div class="flex flex-wrap items-center gap-1.5">
           <span class="font-mono text-xs font-bold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800">${q.id}</span>
@@ -436,12 +679,10 @@ function renderEnhancedQuestionCard(q, itemType) {
         </div>
       </div>
 
-      <!-- Question Body -->
       <div class="text-sm sm:text-base text-slate-900 dark:text-slate-100 leading-relaxed">
         ${q.questionHtml}
       </div>
 
-      <!-- Solution Toggle -->
       <div>
         <button onclick="appState.openSolutions.has('${q.id}') ? appState.openSolutions.delete('${q.id}') : appState.openSolutions.add('${q.id}'); renderCurrentFourTabView();"
           class="px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm">
@@ -449,16 +690,13 @@ function renderEnhancedQuestionCard(q, itemType) {
         </button>
       </div>
 
-      <!-- Verified Solution Drawer -->
       <div class="${isSolOpen ? "block" : "hidden"} rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 p-4 space-y-2.5 text-xs sm:text-sm">
         <div class="font-bold text-emerald-700 dark:text-emerald-400">Final Answer: <span class="text-slate-900 dark:text-white">${sol.finalAnswer}</span></div>
         <div class="p-2 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 text-xs"><strong>Formula:</strong> ${sol.formulaUsed}</div>
         <div class="space-y-2">${sol.stepsHtml}</div>
       </div>
 
-      <!-- HANDWRITTEN ANSWERS & STUDENT COMMENTS SECTION -->
       <div class="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
-        <!-- Handwritten Answer Uploads -->
         <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-2.5">
           <div class="flex items-center justify-between">
             <span class="font-bold text-slate-800 dark:text-slate-200">📝 Student Handwritten Answers (${qSubmissions.length})</span>
@@ -472,7 +710,7 @@ function renderEnhancedQuestionCard(q, itemType) {
                       <a href="${sub.file_url}" target="_blank" class="font-bold text-indigo-600 hover:underline">📎 ${sub.title || "Handwritten Solution"}</a>
                       <div class="text-[11px] text-slate-400">by ${sub.profiles?.full_name || "Student"}</div>
                     </div>
-                    ${sbState.user && sbState.user.id === sub.user_id
+                    ${isRegisteredUser() && sbState.user.id === sub.user_id
                       ? `<button onclick="deleteSubmission('${sub.id}', '${sub.file_path}')" class="text-rose-600 font-semibold hover:underline">Delete</button>`
                       : ""}
                   </div>
@@ -488,7 +726,6 @@ function renderEnhancedQuestionCard(q, itemType) {
           </form>
         </div>
 
-        <!-- Comments / Discussion -->
         <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-2.5">
           <span class="font-bold text-slate-800 dark:text-slate-200 block">💬 Student Discussion (${qComments.length})</span>
           <div class="space-y-1.5 max-h-40 overflow-y-auto">
@@ -500,7 +737,7 @@ function renderEnhancedQuestionCard(q, itemType) {
                     <span class="font-bold text-indigo-600">${c.profiles?.full_name || "Student"}:</span>
                     <span class="text-slate-700 dark:text-slate-300">${c.content}</span>
                   </div>
-                  ${sbState.user && sbState.user.id === c.user_id
+                  ${isRegisteredUser() && sbState.user.id === c.user_id
                     ? `<button onclick="deleteComment('${c.id}')" class="text-rose-500 text-[11px] shrink-0">✕</button>`
                     : ""}
                 </div>
@@ -518,7 +755,7 @@ function renderEnhancedQuestionCard(q, itemType) {
 }
 
 // =========================================================================
-// TAB 3: YOUR PROFILE (Personal Details, Completed, Bookmarks, Contributions)
+// TAB 3: YOUR PROFILE (Personal Details, Completed, Bookmarks, Quiz History, Contributions)
 // =========================================================================
 function renderProfileTab() {
   const switcher = document.getElementById("practiceSubSwitcher");
@@ -527,17 +764,24 @@ function renderProfileTab() {
   const profSec = document.getElementById("view-profile");
   profSec.classList.remove("hidden");
 
-  if (!sbState.user) {
+  if (!isRegisteredUser()) {
     profSec.innerHTML = `
       <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-10 text-center max-w-lg mx-auto space-y-4 shadow-sm">
-        <div class="w-12 h-12 rounded-2xl bg-indigo-100 text-indigo-600 flex items-center justify-center text-2xl mx-auto font-bold">👤</div>
-        <h2 class="text-lg font-extrabold text-slate-900 dark:text-white">Sign In to Your Student Profile</h2>
+        <div class="w-12 h-12 rounded-2xl bg-indigo-100 text-indigo-600 flex items-center justify-center text-2xl mx-auto font-bold">
+          ${sbState.isGuest ? "🕵️" : "👤"}
+        </div>
+        <h2 class="text-lg font-extrabold text-slate-900 dark:text-white">
+          ${sbState.isGuest ? "You Are Browsing in Guest Mode" : "Sign In to Your Student Profile"}
+        </h2>
         <p class="text-xs text-slate-500 leading-relaxed">
-          Create a free account or sign in to save bookmarks, track completed practice questions & PYQs, upload handwritten answers/notes, and participate in discussions.
+          ${sbState.isGuest
+            ? "As a Guest, you can freely access all practice questions, PYQs, interactive quizzes, and study notes. Create a free student account or sign in to permanently save your progress, quiz history, and bookmarks."
+            : "Create a free account or sign in to save bookmarks, track completed practice questions & PYQs, record quiz history, and participate in discussions."}
         </p>
-        <div class="flex justify-center gap-3 pt-2">
+        <div class="flex flex-wrap justify-center gap-3 pt-2">
           <button onclick="openSupabaseAuthModal('LOGIN')" class="px-5 py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-bold">Sign In</button>
           <button onclick="openSupabaseAuthModal('SIGNUP')" class="px-5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold">Create Account</button>
+          ${sbState.isGuest ? `<button onclick="signOutSupabase()" class="px-4 py-2.5 rounded-xl text-rose-600 text-xs font-semibold hover:underline">Exit Guest Mode</button>` : ""}
         </div>
       </div>
     `;
@@ -551,7 +795,6 @@ function renderProfileTab() {
 
   profSec.innerHTML = `
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-      <!-- Personal Details Card -->
       <div class="lg:col-span-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4 h-fit">
         <div class="flex items-center justify-between">
           <h2 class="text-base font-extrabold text-slate-900 dark:text-white">Personal Details</h2>
@@ -560,7 +803,7 @@ function renderProfileTab() {
         <form onsubmit="updateStudentProfile(event)" class="space-y-3 text-xs">
           <div>
             <label class="block font-semibold mb-1">Email</label>
-            <input type="text" disabled value="${sbState.user.email}" class="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-800/50 px-3 py-2 text-slate-500" />
+            <input type="text" disabled value="${sbState.user.email || ""}" class="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-800/50 px-3 py-2 text-slate-500" />
           </div>
           <div>
             <label class="block font-semibold mb-1">Full Name</label>
@@ -583,7 +826,6 @@ function renderProfileTab() {
         </form>
       </div>
 
-      <!-- Progress & Contributions Tabs -->
       <div class="lg:col-span-8 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
         <div class="flex flex-wrap gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
           <button onclick="sbState.profileSubTab='COMPLETED_Q'; renderProfileTab();" class="px-3 py-1.5 rounded-xl text-xs font-bold ${sbState.profileSubTab === 'COMPLETED_Q' ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800'}">
@@ -594,6 +836,9 @@ function renderProfileTab() {
           </button>
           <button onclick="sbState.profileSubTab='COMPLETED_PYQ'; renderProfileTab();" class="px-3 py-1.5 rounded-xl text-xs font-bold ${sbState.profileSubTab === 'COMPLETED_PYQ' ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800'}">
             Completed PYQs (${pyqCompleted.length})
+          </button>
+          <button onclick="sbState.profileSubTab='QUIZ_HISTORY'; renderProfileTab();" class="px-3 py-1.5 rounded-xl text-xs font-bold ${sbState.profileSubTab === 'QUIZ_HISTORY' ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800'}">
+            Quiz History (${sbState.quizHistory.length})
           </button>
           <button onclick="sbState.profileSubTab='CONTRIBUTIONS'; renderProfileTab();" class="px-3 py-1.5 rounded-xl text-xs font-bold ${sbState.profileSubTab === 'CONTRIBUTIONS' ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800'}">
             My Contributions (${mySubmissions.length})
@@ -609,6 +854,21 @@ function renderProfileTab() {
 }
 
 function renderProfileSubContent(practiceCompleted, bookmarkedItems, pyqCompleted, mySubmissions) {
+  if (sbState.profileSubTab === "QUIZ_HISTORY") {
+    if (sbState.quizHistory.length === 0) {
+      return `<p class="text-slate-500 py-6 text-center">No quiz attempts saved yet. Take an Interactive Quiz under Practice Questions to track your scores!</p>`;
+    }
+    return sbState.quizHistory.map((h) => `
+      <div class="p-3 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+        <div>
+          <span class="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 font-bold mr-2">Scope: ${h.scope}</span>
+          <span class="font-semibold">Score: ${h.score} / ${h.total_questions} (${h.accuracy}%)</span>
+        </div>
+        <span class="text-slate-400">${new Date(h.created_at).toLocaleString()}</span>
+      </div>
+    `).join("");
+  }
+
   if (sbState.profileSubTab === "CONTRIBUTIONS") {
     if (mySubmissions.length === 0) return `<p class="text-slate-500 py-6 text-center">You haven't uploaded any handwritten answers or notes yet.</p>`;
     return mySubmissions.map((sub) => `
@@ -681,7 +941,6 @@ function renderNotesTab() {
   document.getElementById("view-notes").classList.remove("hidden");
   renderTopicNotesView();
 
-  // Append Student-Contributed Notes Upload & Topic Comments below the note
   const topicKey = `${appState.activeNoteModule}:${appState.activeNoteTopic}`;
   const noteSubs = sbState.submissions.filter((s) => s.item_type === "note" && s.item_id === topicKey);
   const noteComms = sbState.comments.filter((c) => c.item_type === "note" && c.item_id === topicKey);
@@ -732,12 +991,44 @@ function renderNotesTab() {
 }
 
 // =========================================================================
-// SUPABASE CRUD ACTIONS (PROGRESS, PROFILE, FILE UPLOADS, COMMENTS)
+// SUPABASE CRUD ACTIONS (PROGRESS, QUIZ HISTORY, PROFILE, UPLOADS, COMMENTS)
 // =========================================================================
+async function saveCloudQuizResult(scope, score, totalQuestions, accuracy, solvedQuestionIds = []) {
+  if (!isRegisteredUser()) return;
+
+  await supabaseClient.from("quiz_history").insert({
+    user_id: sbState.user.id,
+    scope,
+    score,
+    total_questions: totalQuestions,
+    accuracy
+  });
+
+  if (solvedQuestionIds.length > 0) {
+    const rows = solvedQuestionIds.map((qId) => {
+      const itemType = qId.startsWith("2") ? "pyq" : "practice";
+      const existing = sbState.progressMap[`${itemType}_${qId}`];
+      return {
+        user_id: sbState.user.id,
+        item_type: itemType,
+        item_id: qId,
+        is_bookmarked: existing?.is_bookmarked || false,
+        is_completed: true,
+        updated_at: new Date().toISOString()
+      };
+    });
+    await supabaseClient
+      .from("user_progress")
+      .upsert(rows, { onConflict: "user_id,item_type,item_id" });
+  }
+
+  await loadAllBackendData();
+}
+
 async function toggleCloudProgress(itemType, itemId, field) {
-  if (!sbState.user) {
-    openSupabaseAuthModal("LOGIN");
-    showToast("Please sign in to save bookmarks and completed progress.");
+  if (!isRegisteredUser()) {
+    openSupabaseAuthModal("SIGNUP");
+    showToast("Create a free account or sign in to save progress and bookmarks.");
     return;
   }
 
@@ -767,15 +1058,14 @@ async function toggleCloudProgress(itemType, itemId, field) {
 
 async function updateStudentProfile(e) {
   e.preventDefault();
-  if (!sbState.user) return;
+  if (!isRegisteredUser()) return;
   const full_name = document.getElementById("profFullName").value.trim();
   const college_name = document.getElementById("profCollege").value.trim();
   const department = document.getElementById("profDept").value.trim();
 
   const { error } = await supabaseClient
     .from("profiles")
-    .update({ full_name, college_name, department })
-    .eq("id", sbState.user.id);
+    .upsert({ id: sbState.user.id, full_name, college_name, department });
 
   if (error) {
     showToast("Update failed: " + error.message);
@@ -788,9 +1078,9 @@ async function updateStudentProfile(e) {
 
 async function handleFileSubmission(e, itemType, itemId) {
   e.preventDefault();
-  if (!sbState.user) {
-    openSupabaseAuthModal("LOGIN");
-    showToast("Please sign in before uploading files.");
+  if (!isRegisteredUser()) {
+    openSupabaseAuthModal("SIGNUP");
+    showToast("Please register or sign in before uploading files.");
     return;
   }
 
@@ -844,7 +1134,7 @@ async function handleFileSubmission(e, itemType, itemId) {
 }
 
 async function deleteSubmission(subId, filePath) {
-  if (!sbState.user) return;
+  if (!isRegisteredUser()) return;
   await supabaseClient.storage.from("student-uploads").remove([filePath]);
   await supabaseClient.from("submissions").delete().eq("id", subId);
   await loadAllBackendData();
@@ -854,9 +1144,9 @@ async function deleteSubmission(subId, filePath) {
 
 async function handlePostComment(e, itemType, itemId) {
   e.preventDefault();
-  if (!sbState.user) {
-    openSupabaseAuthModal("LOGIN");
-    showToast("Please sign in before posting a comment.");
+  if (!isRegisteredUser()) {
+    openSupabaseAuthModal("SIGNUP");
+    showToast("Please register or sign in before posting a comment.");
     return;
   }
 
@@ -884,7 +1174,7 @@ async function handlePostComment(e, itemType, itemId) {
 }
 
 async function deleteComment(commentId) {
-  if (!sbState.user) return;
+  if (!isRegisteredUser()) return;
   await supabaseClient.from("comments").delete().eq("id", commentId);
   await loadAllBackendData();
   renderCurrentFourTabView();
