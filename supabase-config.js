@@ -1,4 +1,4 @@
 const SUPABASE_URL = "https://bsm301-supabase-proxy.k3158626.workers.dev";
-const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_pv2IzdYQOWkjwcRDInqHBA_GiXbguBK";
+const SUPABASE_ANON_KEY = "YOUR_SUPABASE_ANON_PUBLIC_KEY";
 
-const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
