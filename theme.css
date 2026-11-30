@@ -1,99 +1,101 @@
 /* ==========================================================================
-   MAKAUT BS-M301 — Minimal & Premium Theme (Notion / Linear / Khan Academy)
+   MAKAUT BS-M301 — PW (Physics Wallah) App-Inspired EdTech UX
    ========================================================================== */
 
 :root {
-  --bg-page: #F8FAFC;
-  --bg-card: #FFFFFF;
-  --bg-subtle: #F1F5F9;
-  --text-primary: #0F172A;
-  --text-secondary: #64748B;
-  --accent: #2563EB;
-  --accent-hover: #1D4ED8;
-  --accent-soft: #EFF6FF;
-  --border-color: #E2E8F0;
-  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 3px rgba(15, 23, 42, 0.03);
-  --shadow-hover: 0 4px 12px rgba(15, 23, 42, 0.06);
+  --pw-bg: #F7F8FA;
+  --pw-card: #FFFFFF;
+  --pw-subtle: #F1F2F6;
+  --pw-text: #1B2124;
+  --pw-muted: #64748B;
+  --pw-primary: #5A4BDA;       /* PW Signature Royal Indigo */
+  --pw-primary-hover: #493BC4;
+  --pw-primary-soft: #F1EFFF;  /* Soft Lavender Tint */
+  --pw-border: #E6E8EC;
+  --pw-shadow: 0 2px 8px rgba(27, 33, 36, 0.04);
+  --pw-shadow-hover: 0 8px 20px rgba(90, 75, 218, 0.10);
 }
 
 html.dark {
-  --bg-page: #090D16;
-  --bg-card: #111827;
-  --bg-subtle: #1E293B;
-  --text-primary: #F1F5F9;
-  --text-secondary: #94A3B8;
-  --accent: #60A5FA;
-  --accent-hover: #3B82F6;
-  --accent-soft: rgba(96, 165, 250, 0.12);
-  --border-color: #263244;
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25);
-  --shadow-hover: 0 4px 14px rgba(0, 0, 0, 0.35);
+  --pw-bg: #0E1015;
+  --pw-card: #171A21;
+  --pw-subtle: #222631;
+  --pw-text: #F3F4F6;
+  --pw-muted: #9CA3AF;
+  --pw-primary: #7B6EF6;
+  --pw-primary-hover: #6A5CE8;
+  --pw-primary-soft: rgba(123, 110, 246, 0.16);
+  --pw-border: #2A2F3D;
+  --pw-shadow: 0 2px 10px rgba(0, 0, 0, 0.30);
+  --pw-shadow-hover: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
 
-/* Base Typography & Background */
+/* Base App Typography & Background */
 body {
   font-family: 'Inter', system-ui, -apple-system, sans-serif !important;
-  background-color: var(--bg-page) !important;
-  color: var(--text-primary) !important;
-  letter-spacing: -0.011em;
+  background-color: var(--pw-bg) !important;
+  color: var(--pw-text) !important;
+  letter-spacing: -0.01em;
   line-height: 1.6;
 }
 
-/* Clean Sticky Header (Removes heavy backdrop-blur for faster performance) */
+/* Clean App Header */
 header {
-  background-color: var(--bg-card) !important;
-  border-bottom: 1px solid var(--border-color) !important;
-  box-shadow: none !important;
+  background-color: var(--pw-card) !important;
+  border-bottom: 1px solid var(--pw-border) !important;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.03) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
 
-/* Crisp Minimal Cards */
+/* PW-Style Elevated Cards */
 .bg-white,
 .dark .dark\:bg-slate-900 {
-  background-color: var(--bg-card) !important;
+  background-color: var(--pw-card) !important;
 }
 
 .border-slate-200,
 .dark .dark\:border-slate-800 {
-  border-color: var(--border-color) !important;
+  border-color: var(--pw-border) !important;
 }
 
 .rounded-2xl {
-  border-radius: 12px !important;
-  box-shadow: var(--shadow-card) !important;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  border-radius: 14px !important;
+  box-shadow: var(--pw-shadow) !important;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
 }
 
-/* Secondary Text */
+article.rounded-2xl:hover,
+#modulesGrid > div:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--pw-primary) 40%, var(--pw-border)) !important;
+  box-shadow: var(--pw-shadow-hover) !important;
+}
+
+/* Secondary / Muted Text */
 .text-slate-500,
 .text-slate-600,
 .dark .dark\:text-slate-400 {
-  color: var(--text-secondary) !important;
+  color: var(--pw-muted) !important;
 }
 
-/* Replace Indigo with Professional Blue Accent */
+/* PW Royal Indigo Primary Accent */
 .bg-indigo-600,
 .dark .dark\:bg-indigo-600 {
-  background-color: var(--accent) !important;
+  background-color: var(--pw-primary) !important;
   color: #FFFFFF !important;
-}
-
-html.dark .bg-indigo-600,
-html.dark .dark\:bg-indigo-600 {
-  color: #090D16 !important;
 }
 
 .hover\:bg-indigo-700:hover,
 .bg-indigo-600:hover {
-  background-color: var(--accent-hover) !important;
+  background-color: var(--pw-primary-hover) !important;
 }
 
 .text-indigo-600,
 .text-indigo-700,
 .dark .dark\:text-indigo-400,
 .dark .dark\:text-indigo-300 {
-  color: var(--accent) !important;
+  color: var(--pw-primary) !important;
 }
 
 .bg-indigo-50,
@@ -102,73 +104,74 @@ html.dark .dark\:bg-indigo-600 {
 .dark .dark\:bg-indigo-950,
 .dark .dark\:bg-indigo-950\/40,
 .dark .dark\:bg-indigo-950\/50 {
-  background-color: var(--accent-soft) !important;
+  background-color: var(--pw-primary-soft) !important;
 }
 
 .border-indigo-500,
 .border-indigo-600,
 .border-indigo-400 {
-  border-color: var(--accent) !important;
+  border-color: var(--pw-primary) !important;
 }
 
-/* Minimal Hero Banner (Replaces heavy gradient with clean premium card) */
+/* PW Batch-Style Hero Banner */
 #view-home > div:first-child {
-  background: var(--bg-card) !important;
-  color: var(--text-primary) !important;
-  border: 1px solid var(--border-color) !important;
-  box-shadow: var(--shadow-card) !important;
+  background: linear-gradient(135deg, #5A4BDA 0%, #3E31B8 100%) !important;
+  color: #FFFFFF !important;
+  border: none !important;
+  border-radius: 16px !important;
+  box-shadow: 0 10px 24px rgba(90, 75, 218, 0.22) !important;
 }
 
-#view-home > div:first-child h1 {
-  color: var(--text-primary) !important;
-  letter-spacing: -0.025em;
-}
-
+#view-home > div:first-child h1,
 #view-home > div:first-child p {
-  color: var(--text-secondary) !important;
-}
-
-#view-home > div:first-child .bg-white\/15 {
-  background-color: var(--accent-soft) !important;
-  color: var(--accent) !important;
-}
-
-#view-home > div:first-child button:first-child {
-  background-color: var(--accent) !important;
   color: #FFFFFF !important;
 }
 
-html.dark #view-home > div:first-child button:first-child {
-  color: #090D16 !important;
+#view-home > div:first-child p {
+  opacity: 0.92;
+}
+
+#view-home > div:first-child button:first-child {
+  background-color: #FFFFFF !important;
+  color: #5A4BDA !important;
+  font-weight: 700 !important;
+  border-radius: 10px !important;
 }
 
 #view-home > div:first-child button:not(:first-child) {
-  background-color: var(--bg-subtle) !important;
-  color: var(--text-primary) !important;
-  border-color: var(--border-color) !important;
+  background-color: rgba(255, 255, 255, 0.14) !important;
+  color: #FFFFFF !important;
+  border: 1px solid rgba(255, 255, 255, 0.28) !important;
+  border-radius: 10px !important;
 }
 
 #view-home > div:first-child button:not(:first-child):hover {
-  border-color: var(--accent) !important;
+  background-color: rgba(255, 255, 255, 0.24) !important;
 }
 
-/* Navigation Tabs — Clean Linear/Notion Style */
-.nav-btn {
-  border-radius: 8px !important;
-  font-weight: 500 !important;
-  transition: background-color 0.15s ease, color 0.15s ease;
+/* PW Pill Tabs & Sub-Navigation */
+.tab4-btn {
+  border-radius: 10px !important;
+  padding: 0.5rem 1.1rem !important;
+  font-weight: 600 !important;
 }
 
-/* Inputs & Selects */
+#sectionSubSwitcher {
+  background-color: var(--pw-card) !important;
+  border-radius: 12px !important;
+  padding: 0.5rem 0.75rem !important;
+}
+
+/* Crisp Inputs & Dropdowns */
 input[type="text"],
 input[type="email"],
 input[type="password"],
 select,
 textarea {
-  background-color: var(--bg-page) !important;
-  border: 1px solid var(--border-color) !important;
-  color: var(--text-primary) !important;
-  border-radius: 8px !important;
+  background-color: var(--pw-bg) !important;
+  border: 1px solid var(--pw-border) !important;
+  color: var(--pw-text) !important;
+  border-radius: 10px !important;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
@@ -176,23 +179,46 @@ input:focus,
 select:focus,
 textarea:focus {
   outline: none !important;
-  border-color: var(--accent) !important;
-  box-shadow: 0 0 0 3px var(--accent-soft) !important;
-}
-
-/* Subtle Hover Polish on Question & Module Cards */
-article.rounded-2xl:hover {
-  border-color: color-mix(in srgb, var(--accent) 35%, var(--border-color)) !important;
-  box-shadow: var(--shadow-hover) !important;
+  border-color: var(--pw-primary) !important;
+  box-shadow: 0 0 0 3px var(--pw-primary-soft) !important;
 }
 
 /* Clean Tables */
 .math-table th,
 .math-table td {
-  border-color: var(--border-color) !important;
+  border-color: var(--pw-border) !important;
 }
 
 .math-table th {
-  background-color: var(--bg-subtle) !important;
-  color: var(--text-primary) !important;
+  background-color: var(--pw-subtle) !important;
+  color: var(--pw-text) !important;
+}
+
+/* PW Mobile App Bottom Navigation Bar (Phones & Small Tablets) */
+@media (max-width: 767px) {
+  body {
+    padding-bottom: 72px !important;
+  }
+
+  #mainNav {
+    position: fixed !important;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    z-index: 50;
+    background-color: var(--pw-card) !important;
+    border-top: 1px solid var(--pw-border) !important;
+    padding: 0.5rem 0.75rem !important;
+    display: grid !important;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 0.35rem !important;
+    box-shadow: 0 -4px 14px rgba(0, 0, 0, 0.06);
+  }
+
+  #mainNav .tab4-btn {
+    text-align: center;
+    padding: 0.55rem 0.25rem !important;
+    font-size: 0.72rem !important;
+    border-radius: 10px !important;
+  }
 }
