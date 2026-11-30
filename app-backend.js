@@ -1,27 +1,23 @@
 // =========================================================================
-// SUPABASE BACKEND + 4-SECTION NAVIGATION CONTROLLER (BS-M301)
-// Optimized with parallel data loading & 4 clean sections:
-// 1. Learn | 2. Practice | 3. Test | 4. My Progress
+// SUPABASE BACKEND + AUTHENTICATION & UI CONTROLLER (BS-M301)
+// Preserves all 120 questions, solutions, formulas, quizzes & mock tests
 // =========================================================================
 
 const sbState = {
   user: null,
   isGuest: false,
   profile: null,
-  progressMap: {},
-  quizHistory: [],
-  submissions: [],
-  comments: [],
+  progressMap: {},      // key: `${item_type}_${item_id}` -> { is_bookmarked, is_completed }
+  quizHistory: [],      // registered user's saved quiz attempts from Supabase
+  submissions: [],      // all approved submissions + user's own submissions
+  comments: [],         // all comments joined with profile full_name
   pyqYearFilter: "ALL",
   pyqModuleFilter: "ALL",
   pyqMarksFilter: "ALL",
   pyqSearch: "",
-  activeSection: "learn",       // learn | practice | test | progress
-  learnSubMode: "SYLLABUS",     // SYLLABUS | NOTES | FORMULAS
-  practiceSubMode: "QUESTIONS", // QUESTIONS | PYQS | QUIZ
-  progressSubMode: "DASHBOARD", // DASHBOARD | PROFILE
-  profileSubTab: "COMPLETED_Q", // COMPLETED_Q | BOOKMARKED | COMPLETED_PYQ | QUIZ_HISTORY | CONTRIBUTIONS
-  _initialized: false
+  practiceSubMode: "QUESTIONS", // QUESTIONS | QUIZ | MOCK
+  notesSubMode: "NOTES",        // NOTES | FORMULAS
+  profileSubTab: "COMPLETED_Q"  // COMPLETED_Q | BOOKMARKED | COMPLETED_PYQ | QUIZ_HISTORY | CONTRIBUTIONS
 };
 
 function isRegisteredUser() {
@@ -35,17 +31,13 @@ async function initSupabaseApp() {
     return;
   }
 
-  buildFourSectionShell();
-  syncLegacyNavigateBridge();
+  buildFourTabShell();
 
   const { data: { session } } = await supabaseClient.auth.getSession();
   sbState.user = session?.user || null;
   sbState.isGuest = Boolean(sbState.user?.is_anonymous);
 
   supabaseClient.auth.onAuthStateChange(async (event, newSession) => {
-    // Skip redundant initial event so we don't fetch all 5 tables twice on page load
-    if (event === "INITIAL_SESSION" && sbState._initialized) return;
-
     sbState.user = newSession?.user || null;
     sbState.isGuest = Boolean(sbState.user?.is_anonymous);
 
@@ -58,76 +50,69 @@ async function initSupabaseApp() {
 
     if (event === "SIGNED_IN" && isRegisteredUser()) {
       closeAuthModal();
-      navigateSection("progress", "DASHBOARD");
+      redirectToExistingDashboard();
       return;
     }
 
-    renderCurrentSection();
+    renderCurrentFourTabView();
   });
 
   await loadAllBackendData();
-  sbState._initialized = true;
 
+  // If no active session exists yet, show the Sign In / Continue as Guest modal
   if (!sbState.user && !window.location.hash.includes("type=recovery")) {
-    navigateSection("learn", "SYLLABUS");
+    navigateFourTab("practice");
     openSupabaseAuthModal("LOGIN");
   } else if (isRegisteredUser()) {
-    navigateSection("progress", "DASHBOARD");
+    redirectToExistingDashboard();
   } else {
-    navigateSection("learn", "SYLLABUS");
+    navigateFourTab("practice");
   }
 }
 
-// Keep internal index.html buttons (like "Explore All 120 Solved Questions", "Module Quiz", etc.)
-// smoothly synced with the 4-section navigation bar.
-function syncLegacyNavigateBridge() {
-  if (typeof window.navigate !== "function" || window._legacyNavBridged) return;
-  window._legacyNavBridged = true;
-  const origNavigate = window.navigate;
+function redirectToExistingDashboard() {
+  // Hide sub-switchers from the 4-tab bar and open the existing Student Dashboard view
+  const pSw = document.getElementById("practiceSubSwitcher");
+  const nSw = document.getElementById("notesSubSwitcher");
+  if (pSw) pSw.classList.add("hidden");
+  if (nSw) nSw.classList.add("hidden");
 
-  window.navigate = function (viewName) {
-    if (viewName === "home") return navigateSection("learn", "SYLLABUS");
-    if (viewName === "notes") return navigateSection("learn", "NOTES");
-    if (viewName === "formulas") return navigateSection("learn", "FORMULAS");
-    if (viewName === "bank") return navigateSection("practice", "QUESTIONS");
-    if (viewName === "quiz") return navigateSection("practice", "QUIZ");
-    if (viewName === "mock") return navigateSection("test");
-    if (viewName === "dashboard") return navigateSection("progress", "DASHBOARD");
-    origNavigate(viewName);
-  };
+  document.querySelectorAll(".tab4-btn").forEach((btn) => {
+    btn.className = "tab4-btn px-4 py-2 rounded-xl font-semibold text-xs sm:text-sm text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition";
+  });
+
+  if (typeof navigate === "function") {
+    navigate("dashboard");
+  } else {
+    navigateFourTab("profile");
+  }
 }
 
-// PARALLEL DATA LOADER (3x-4x faster than sequential queries)
 async function loadAllBackendData() {
-  const baseQueries = [
-    supabaseClient
-      .from("submissions")
-      .select("*, profiles(full_name, college_name)")
-      .order("created_at", { ascending: false }),
-    supabaseClient
-      .from("comments")
-      .select("*, profiles(full_name)")
-      .order("created_at", { ascending: true })
-  ];
+  // Fetch public approved submissions (handwritten answers + student notes)
+  const { data: subs } = await supabaseClient
+    .from("submissions")
+    .select("*, profiles(full_name, college_name)")
+    .order("created_at", { ascending: false });
+  sbState.submissions = subs || [];
+
+  // Fetch public comments
+  const { data: comms } = await supabaseClient
+    .from("comments")
+    .select("*, profiles(full_name)")
+    .order("created_at", { ascending: true });
+  sbState.comments = comms || [];
 
   if (isRegisteredUser()) {
-    baseQueries.push(
-      supabaseClient.from("profiles").select("*").eq("id", sbState.user.id).maybeSingle(),
-      supabaseClient.from("user_progress").select("*"),
-      supabaseClient.from("quiz_history").select("*").order("created_at", { ascending: false })
-    );
-  }
+    // Ensure profile exists & load it
+    let { data: prof } = await supabaseClient
+      .from("profiles")
+      .select("*")
+      .eq("id", sbState.user.id)
+      .maybeSingle();
 
-  const results = await Promise.all(baseQueries);
-  sbState.submissions = results[0]?.data || [];
-  sbState.comments = results[1]?.data || [];
-
-  if (isRegisteredUser()) {
-    let prof = results[2]?.data || null;
     if (!prof) {
-      const defaultName =
-        sbState.user.user_metadata?.full_name ||
-        (sbState.user.email ? sbState.user.email.split("@")[0] : "Student");
+      const defaultName = sbState.user.user_metadata?.full_name || (sbState.user.email ? sbState.user.email.split("@")[0] : "Student");
       const { data: inserted } = await supabaseClient
         .from("profiles")
         .upsert({ id: sbState.user.id, full_name: defaultName })
@@ -137,6 +122,7 @@ async function loadAllBackendData() {
     }
     sbState.profile = prof;
 
+    // Sync student name with existing dashboard state
     if (typeof appState !== "undefined") {
       appState.student = {
         name: prof.full_name || sbState.user.email,
@@ -144,15 +130,54 @@ async function loadAllBackendData() {
       };
     }
 
-    const prog = results[3]?.data || [];
+    // Load personal bookmarks & completed items
+    const { data: prog } = await supabaseClient
+      .from("user_progress")
+      .select("*");
     sbState.progressMap = {};
     appState.bookmarks.clear();
     appState.completed.clear();
-    prog.forEach((row) => {
-      sbState.progressMap[`${row.item_type}_${row.item_id}`] = row; if (row.is_bookmarked) appState.bookmarks.add(row.item_id); if (row.is_completed) appState.completed.add(row.item_id); });  sbState.quizHistory = results[4]?.data \vert{}\vert{} []; if (typeof appState !== "undefined" && sbState.quizHistory.length > 0) { appState.quizHistory = sbState.quizHistory.map((h) => ({ date: new Date(h.created_at).toLocaleDateString(), score: `${h.score}/${h.total_questions}`, accuracy: h.accuracy })); } } else { sbState.profile = null; sbState.progressMap = {}; sbState.quizHistory = []; if (typeof appState !== "undefined") { appState.student = sbState.isGuest ? { name: "Guest Student", dept: "Guest Mode" } : null; } }  updateHeaderAuthButton(); }  function updateHeaderAuthButton() { const btn = document.getElementById("authBtn"); if (!btn) return;  if (isRegisteredUser()) { const fallback = sbState.user.email ? sbState.user.email.split("@")[0] : "Student"; const name = sbState.profile?.full_name \vert{}\vert{} fallback; btn.textContent = `👤 ${name}`;
-    btn.onclick = () => navigateSection("progress", "PROFILE");
+    (prog || []).forEach((row) => {
+      sbState.progressMap[`${row.item_type}_${row.item_id}`] = row;
+      if (row.is_bookmarked) appState.bookmarks.add(row.item_id);
+      if (row.is_completed) appState.completed.add(row.item_id);
+    });
+
+    // Load registered user's quiz history
+    const { data: qHist } = await supabaseClient
+      .from("quiz_history")
+      .select("*")
+      .order("created_at", { ascending: false });
+    sbState.quizHistory = qHist || [];
+    if (typeof appState !== "undefined" && sbState.quizHistory.length > 0) {
+      appState.quizHistory = sbState.quizHistory.map((h) => ({
+        date: new Date(h.created_at).toLocaleDateString(),
+        score: `${h.score}/${h.total_questions}`,
+        accuracy: h.accuracy
+      }));
+    }
+  } else {
+    sbState.profile = null;
+    sbState.progressMap = {};
+    sbState.quizHistory = [];
+    if (typeof appState !== "undefined") {
+      appState.student = sbState.isGuest ? { name: "Guest Student", dept: "Guest Mode" } : null;
+    }
+  }
+  updateHeaderAuthButton();
+}
+
+function updateHeaderAuthButton() {
+  const btn = document.getElementById("authBtn");
+  if (!btn) return;
+
+  if (isRegisteredUser()) {
+    const fallback = sbState.user.email ? sbState.user.email.split("@")[0] : "Student";
+    const name = sbState.profile?.full_name || fallback;
+    btn.textContent = `👤 ${name}`;
+    btn.onclick = () => redirectToExistingDashboard();
   } else if (sbState.isGuest) {
-    btn.textContent = "Guest Mode (Sign In)";
+    btn.textContent = "🕵️ Guest Mode (Sign In)";
     btn.onclick = () => openSupabaseAuthModal("LOGIN");
   } else {
     btn.textContent = "Student Sign In";
@@ -160,37 +185,33 @@ async function loadAllBackendData() {
   }
 }
 
-// 2. BUILD THE 4-SECTION NAVIGATION SHELL & AUTH MODAL
-function buildFourSectionShell() {
+// 2. BUILD THE 4 MAIN TABS UI SHELL & COMPLETE AUTH MODAL
+function buildFourTabShell() {
   const nav = document.getElementById("mainNav");
   nav.innerHTML = `
-    <button data-tab="learn" onclick="navigateSection('learn')" class="tab4-btn px-4 py-2 rounded-lg font-semibold text-xs sm:text-sm transition">
-      Learn
+    <button data-tab="practice" onclick="navigateFourTab('practice')" class="tab4-btn px-4 py-2 rounded-xl font-bold text-xs sm:text-sm transition">
+      1. Practice Questions
     </button>
-    <button data-tab="practice" onclick="navigateSection('practice')" class="tab4-btn px-4 py-2 rounded-lg font-semibold text-xs sm:text-sm transition">
-      Practice
+    <button data-tab="pyqs" onclick="navigateFourTab('pyqs')" class="tab4-btn px-4 py-2 rounded-xl font-bold text-xs sm:text-sm transition">
+      2. PYQs
     </button>
-    <button data-tab="test" onclick="navigateSection('test')" class="tab4-btn px-4 py-2 rounded-lg font-semibold text-xs sm:text-sm transition">
-      Test
+    <button data-tab="profile" onclick="navigateFourTab('profile')" class="tab4-btn px-4 py-2 rounded-xl font-bold text-xs sm:text-sm transition">
+      3. Your Profile
     </button>
-    <button data-tab="progress" onclick="navigateSection('progress')" class="tab4-btn px-4 py-2 rounded-lg font-semibold text-xs sm:text-sm transition">
-      My Progress
+    <button data-tab="notes" onclick="navigateFourTab('notes')" class="tab4-btn px-4 py-2 rounded-xl font-bold text-xs sm:text-sm transition">
+      4. Notes
+    </button>
+    <button data-tab="dashboard" onclick="redirectToExistingDashboard()" class="tab4-btn px-4 py-2 rounded-xl font-bold text-xs sm:text-sm transition">
+      5. Dashboard
     </button>
   `;
 
+  // Brand click goes to Practice Questions
   const brand = document.querySelector("header .cursor-pointer");
-  if (brand) brand.setAttribute("onclick", "navigateSection('learn', 'SYLLABUS')");
+  if (brand) brand.setAttribute("onclick", "navigateFourTab('practice')");
 
+  // Inject PYQ view and Profile view containers into <main> if not present
   const mainEl = document.querySelector("main");
-
-  // Single clean sub-navigation bar shared across sections
-  if (!document.getElementById("sectionSubSwitcher")) {
-    const subBar = document.createElement("div");
-    subBar.id = "sectionSubSwitcher";
-    subBar.className = "hidden mb-5 flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 p-2.5 rounded-2xl border border-slate-200 dark:border-slate-800";
-    mainEl.prepend(subBar);
-  }
-
   if (!document.getElementById("view-pyqs")) {
     const pyqSec = document.createElement("section");
     pyqSec.id = "view-pyqs";
@@ -204,7 +225,7 @@ function buildFourSectionShell() {
     mainEl.appendChild(profSec);
   }
 
-  // Complete Authentication Modal
+  // Complete Authentication Modal (Sign In, Register, Forgot Password, Reset Password, Guest Login)
   const authModal = document.getElementById("authModal");
   authModal.innerHTML = `
     <div class="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-4">
@@ -216,6 +237,7 @@ function buildFourSectionShell() {
         <button onclick="closeAuthModal()" class="text-slate-400 hover:text-slate-700 font-bold text-sm">✕</button>
       </div>
 
+      <!-- Mode Switcher (Hidden during Forgot/Reset Password) -->
       <div id="sbAuthModeTabs" class="grid grid-cols-2 gap-2 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold">
         <button type="button" id="tabLoginMode" onclick="switchAuthTab('LOGIN')" class="py-1.5 rounded-lg bg-white dark:bg-slate-900 text-indigo-600 shadow-sm">Sign In</button>
         <button type="button" id="tabSignupMode" onclick="switchAuthTab('SIGNUP')" class="py-1.5 rounded-lg text-slate-600 dark:text-slate-300">Create Account</button>
@@ -268,13 +290,14 @@ function buildFourSectionShell() {
         </div>
       </form>
 
+      <!-- Divider & Guest Login -->
       <div id="guestLoginSection" class="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
         <button type="button" onclick="handleGuestLogin()" id="sbGuestBtn"
           class="w-full py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 font-bold text-xs transition">
-          Continue as Guest (Learn, Practice & Notes)
+          🕵️ Continue as Guest (Practice, Quizzes & Notes)
         </button>
         <p class="text-[11px] text-center text-slate-400">
-          Guests can access all syllabus notes, practice questions & quizzes. Sign in anytime to save progress.
+          Guests can access all practice questions, quizzes & notes. Register anytime to save progress and quiz history.
         </p>
       </div>
     </div>
@@ -307,9 +330,12 @@ function switchAuthTab(mode) {
   document.getElementById("backToLoginRow").classList.toggle("hidden", !isForgot);
   document.getElementById("guestLoginSection").classList.toggle("hidden", isReset);
 
-  document.getElementById("sbEmail").required = !isReset;
-  document.getElementById("sbPassword").required = !isForgot;
-  document.getElementById("sbConfirmPassword").required = isReset;
+  const emailInput = document.getElementById("sbEmail");
+  const passInput = document.getElementById("sbPassword");
+  const confirmInput = document.getElementById("sbConfirmPassword");
+  emailInput.required = !isReset;
+  passInput.required = !isForgot;
+  confirmInput.required = isReset;
 
   const titleEl = document.getElementById("sbAuthModalTitle");
   const passLabel = document.getElementById("sbPasswordLabel");
@@ -318,11 +344,11 @@ function switchAuthTab(mode) {
   if (isLogin) {
     titleEl.textContent = "MAKAUT Student Sign In";
     passLabel.textContent = "Password";
-    submitBtn.textContent = "Sign In & Go to My Progress";
+    submitBtn.textContent = "Sign In & Go to Dashboard";
   } else if (isSignup) {
     titleEl.textContent = "Create Student Account";
     passLabel.textContent = "Password (min 6 characters)";
-    submitBtn.textContent = "Register & Go to My Progress";
+    submitBtn.textContent = "Register & Go to Dashboard";
   } else if (isForgot) {
     titleEl.textContent = "Reset Your Password";
     submitBtn.textContent = "Send Password Reset Link";
@@ -357,7 +383,10 @@ async function handleSupabaseAuthSubmit(e) {
 
   try {
     if (mode === "SIGNUP") {
-      if (sbState.isGuest) await supabaseClient.auth.signOut();
+      // If currently signed in as guest, sign out first so a clean registered user is created
+      if (sbState.isGuest) {
+        await supabaseClient.auth.signOut();
+      }
       const { data, error } = await supabaseClient.auth.signUp({
         email,
         password,
@@ -368,9 +397,9 @@ async function handleSupabaseAuthSubmit(e) {
       if (data.session) {
         closeAuthModal();
         showToast("Account created & signed in!");
-        navigateSection("progress", "DASHBOARD");
+        redirectToExistingDashboard();
       } else {
-        okEl.textContent = "Account created! Please check your email inbox to confirm, then sign in.";
+        okEl.textContent = "Account created! Please check your email inbox to confirm your account, then sign in.";
         okEl.classList.remove("hidden");
       }
     } else if (mode === "LOGIN") {
@@ -378,20 +407,24 @@ async function handleSupabaseAuthSubmit(e) {
       if (error) throw error;
       closeAuthModal();
       showToast("Signed in successfully!");
-      navigateSection("progress", "DASHBOARD");
+      redirectToExistingDashboard();
     } else if (mode === "FORGOT") {
       const redirectUrl = window.location.origin + window.location.pathname;
-      const { error } = await supabaseClient.auth.resetPasswordForEmail(email, { redirectTo: redirectUrl });
+      const { error } = await supabaseClient.auth.resetPasswordForEmail(email, {
+        redirectTo: redirectUrl
+      });
       if (error) throw error;
       okEl.textContent = "Password reset link sent! Check your email inbox (and spam folder).";
       okEl.classList.remove("hidden");
     } else if (mode === "RESET") {
-      if (password !== confirmPassword) throw new Error("Passwords do not match.");
+      if (password !== confirmPassword) {
+        throw new Error("Passwords do not match.");
+      }
       const { error } = await supabaseClient.auth.updateUser({ password });
       if (error) throw error;
       closeAuthModal();
       showToast("Password updated successfully!");
-      navigateSection("progress", "DASHBOARD");
+      redirectToExistingDashboard();
     }
   } catch (err) {
     errEl.textContent = err.message || "Authentication failed.";
@@ -414,14 +447,14 @@ async function handleGuestLogin() {
       if (error) throw error;
     }
     closeAuthModal();
-    showToast("Guest mode active!");
-    navigateSection("learn", "SYLLABUS");
+    showToast("Guest mode active! Practice questions, quizzes & notes unlocked.");
+    navigateFourTab("practice");
   } catch (err) {
     errEl.textContent = "Guest sign-in failed: " + err.message;
     errEl.classList.remove("hidden");
   } finally {
     guestBtn.disabled = false;
-    guestBtn.textContent = "Continue as Guest (Learn, Practice & Notes)";
+    guestBtn.textContent = "🕵️ Continue as Guest (Practice, Quizzes & Notes)";
   }
 }
 
@@ -439,165 +472,79 @@ async function signOutSupabase() {
   }
   updateHeaderAuthButton();
   showToast("Signed out.");
-  navigateSection("learn", "SYLLABUS");
+  navigateFourTab("practice");
   openSupabaseAuthModal("LOGIN");
 }
 
-// 3. 4-SECTION NAVIGATION CONTROLLER
-function navigateSection(section, subMode = null) {
-  sbState.activeSection = section;
-  if (section === "learn" && subMode) sbState.learnSubMode = subMode;
-  if (section === "practice" && subMode) sbState.practiceSubMode = subMode;
-  if (section === "progress" && subMode) sbState.progressSubMode = subMode;
-
+// 3. NAVIGATION BETWEEN THE 4 MAIN TABS
+function navigateFourTab(tab) {
+  appState.currentView = tab;
   document.querySelectorAll(".app-view").forEach((el) => el.classList.add("hidden"));
 
   document.querySelectorAll(".tab4-btn").forEach((btn) => {
-    const active = btn.getAttribute("data-tab") === section;
+    const active = btn.getAttribute("data-tab") === tab;
     btn.className = active
-      ? "tab4-btn px-4 py-2 rounded-lg font-semibold text-xs sm:text-sm bg-indigo-600 text-white transition"
-      : "tab4-btn px-4 py-2 rounded-lg font-medium text-xs sm:text-sm text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition";
+      ? "tab4-btn px-4 py-2 rounded-xl font-bold text-xs sm:text-sm bg-indigo-600 text-white shadow-sm transition"
+      : "tab4-btn px-4 py-2 rounded-xl font-semibold text-xs sm:text-sm text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition";
   });
 
-  renderCurrentSection();
+  renderCurrentFourTabView();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
-function renderCurrentSection() {
-  const sec = sbState.activeSection;
-  if (sec === "learn") renderLearnSection();
-  if (sec === "practice") renderPracticeSection();
-  if (sec === "test") renderTestSection();
-  if (sec === "progress") renderProgressSection();
+function renderCurrentFourTabView() {
+  const tab = appState.currentView;
+  if (tab === "practice") renderPracticeTab();
+  if (tab === "pyqs") renderPyqTab();
+  if (tab === "profile") renderProfileTab();
+  if (tab === "notes") renderNotesTab();
+  if (tab === "dashboard" && typeof renderDashboard === "function") renderDashboard();
 }
 
 // =========================================================================
-// SECTION 1: LEARN (Syllabus & Modules • Topic Notes • Formula Book)
+// TAB 1: PRACTICE QUESTIONS (Module-wise & Topic-wise + Quizzes + Mock Test)
 // =========================================================================
-function renderLearnSection() {
-  const subBar = document.getElementById("sectionSubSwitcher");
-  subBar.classList.remove("hidden");
-  subBar.innerHTML = `
-    <div class="flex flex-wrap items-center gap-1.5">
-      <button onclick="navigateSection('learn', 'SYLLABUS')" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition ${sbState.learnSubMode === 'SYLLABUS' ? 'bg-indigo-600 text-white' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'}">
-        Syllabus & Modules
-      </button>
-      <button onclick="navigateSection('learn', 'NOTES')" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition ${sbState.learnSubMode === 'NOTES' ? 'bg-indigo-600 text-white' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'}">
-        Topic Notes & Student PDFs
-      </button>
-      <button onclick="navigateSection('learn', 'FORMULAS')" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition ${sbState.learnSubMode === 'FORMULAS' ? 'bg-indigo-600 text-white' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'}">
-        Formula Book
-      </button>
-    </div>
-    <span class="text-xs text-slate-500">6 Modules • 50 Syllabus Topics</span>
-  `;
+function setPracticeSubMode(mode) {
+  sbState.practiceSubMode = mode;
+  renderPracticeTab();
+}
 
-  if (sbState.learnSubMode === "SYLLABUS") {
-    document.getElementById("view-home").classList.remove("hidden");
-    renderHome();
-    return;
+function renderPracticeTab() {
+  document.getElementById("view-bank").classList.add("hidden");
+  document.getElementById("view-quiz").classList.add("hidden");
+  document.getElementById("view-mock").classList.add("hidden");
+
+  let switcher = document.getElementById("practiceSubSwitcher");
+  if (!switcher) {
+    switcher = document.createElement("div");
+    switcher.id = "practiceSubSwitcher";
+    switcher.className = "max-w-7xl mx-auto mb-5 flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 p-3 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm";
+    document.querySelector("main").prepend(switcher);
   }
-
-  if (sbState.learnSubMode === "FORMULAS") {
-    document.getElementById("view-formulas").classList.remove("hidden");
-    renderFormulaBook();
-    return;
-  }
-
-  document.getElementById("view-notes").classList.remove("hidden");
-  renderTopicNotesView();
-  appendTopicNoteUploadsAndComments();
-}
-
-function appendTopicNoteUploadsAndComments() {
-  const topicKey = `${appState.activeNoteModule}:${appState.activeNoteTopic}`;
-  const noteSubs = sbState.submissions.filter((s) => s.item_type === "note" && s.item_id === topicKey);
-  const noteComms = sbState.comments.filter((c) => c.item_type === "note" && c.item_id === topicKey);
-
-  const article = document.getElementById("topicNoteContent");
-  const extraBox = document.createElement("div");
-  extraBox.className = "pt-5 border-t border-slate-200 dark:border-slate-800 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs";
-  extraBox.innerHTML = `
-    <div class="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-2.5">
-      <h4 class="font-bold text-slate-900 dark:text-white">Student-Contributed Notes & PDFs (${noteSubs.length})</h4>${noteSubs.length === 0
-        ? `<p class="text-slate-400">No student notes uploaded for this topic yet.</p>`
-        : noteSubs.map((s) => `
-          <div class="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2">
-            <div>
-              <a href="${s.file_url}" target="_blank" class="font-bold text-indigo-600 hover:underline">📎 ${s.title || "Student Note PDF"}</a>
-              <div class="text-[11px] text-slate-400">by ${s.profiles?.full_name || "Student"}</div>
-            </div>
-            ${isRegisteredUser() && sbState.user.id === s.user_id
-              ? `<button onclick="deleteSubmission('${s.id}', '${s.file_path}')" class="text-rose-600 font-semibold hover:underline">Delete</button>`
-              : ""}
-          </div>
-        `).join("")}
-      <form onsubmit="handleFileSubmission(event, 'note', '${topicKey.replace(/'/g, "\\'")}')" class="space-y-2 pt-1">
-        <input type="text" name="noteTitle" required placeholder="Note title (e.g., Handwritten Formula Summary)"
-          class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs" />
-        <div class="flex gap-2">
-          <input type="file" name="uploadFile" accept="application/pdf,image/jpeg,image/png" required class="text-[11px] flex-1" />
-          <button type="submit" class="px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-semibold">Upload</button>
-        </div>
-      </form>
-    </div>
-
-    <div class="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-2.5">
-      <h4 class="font-bold text-slate-900 dark:text-white">Topic Discussion (${noteComms.length})</h4>
-      <div class="space-y-1.5 max-h-40 overflow-y-auto">
-        ${noteComms.length === 0
-          ? `<p class="text-slate-400">No comments on this topic yet.</p>`
-          : noteComms.map((c) => `
-            <div class="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-start justify-between gap-2">
-              <div>
-                <span class="font-bold text-indigo-600">${c.profiles?.full_name || "Student"}:</span> ${c.content}
-              </div>
-              ${isRegisteredUser() && sbState.user.id === c.user_id
-                ? `<button onclick="deleteComment('${c.id}')" class="text-rose-500 text-[11px] shrink-0">✕</button>`
-                : ""}
-            </div>
-          `).join("")}
-      </div>
-      <form onsubmit="handlePostComment(event, 'note', '${topicKey.replace(/'/g, "\\'")}')" class="flex gap-2 pt-1">
-        <input type="text" name="commentText" required placeholder="Comment on this note..."
-          class="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs" />
-        <button type="submit" class="px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-semibold">Post</button>
-      </form>
-    </div>
-  `;
-  article.appendChild(extraBox);
-}
-
-// =========================================================================
-// SECTION 2: PRACTICE (Question Bank • MAKAUT PYQs • Interactive Quizzes)
-// =========================================================================
-function renderPracticeSection() {
-  const subBar = document.getElementById("sectionSubSwitcher");
-  subBar.classList.remove("hidden");
-  subBar.innerHTML = `
-    <div class="flex flex-wrap items-center gap-1.5">
-      <button onclick="navigateSection('practice', 'QUESTIONS')" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition ${sbState.practiceSubMode === 'QUESTIONS' ? 'bg-indigo-600 text-white' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'}">
-        Question Bank (120)
+  switcher.classList.remove("hidden");
+  switcher.innerHTML = `
+    <div class="flex flex-wrap items-center gap-2">
+      <button onclick="setPracticeSubMode('QUESTIONS')" class="px-3.5 py-1.5 rounded-xl text-xs font-bold ${sbState.practiceSubMode === 'QUESTIONS' ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'}">
+        📚 Module & Topic Practice Questions
       </button>
-      <button onclick="navigateSection('practice', 'PYQS')" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition ${sbState.practiceSubMode === 'PYQS' ? 'bg-indigo-600 text-white' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'}">
-        MAKAUT PYQs (2022–2026)
+      <button onclick="setPracticeSubMode('QUIZ')" class="px-3.5 py-1.5 rounded-xl text-xs font-bold ${sbState.practiceSubMode === 'QUIZ' ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'}">
+        ⚡ Interactive Quizzes
       </button>
-      <button onclick="navigateSection('practice', 'QUIZ')" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition ${sbState.practiceSubMode === 'QUIZ' ? 'bg-indigo-600 text-white' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'}">
-        Interactive Quizzes
+      <button onclick="setPracticeSubMode('MOCK')" class="px-3.5 py-1.5 rounded-xl text-xs font-bold ${sbState.practiceSubMode === 'MOCK' ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'}">
+        📝 70-Mark MAKAUT Mock Test
       </button>
     </div>
     <span class="text-xs text-slate-500">
-      ${sbState.isGuest ? "Guest Mode • Sign in to save bookmarks & history" : "Cloud sync active"}
+      ${sbState.isGuest ? "Guest Mode: Practice & Quizzes unlocked (Sign in to save history)" : "All 120 questions, quizzes & mock tests preserved"}
     </span>
   `;
 
-  if (sbState.practiceSubMode === "PYQS") {
-    renderPyqView();
-    return;
-  }
-
   if (sbState.practiceSubMode === "QUIZ") {
     document.getElementById("view-quiz").classList.remove("hidden");
+    return;
+  }
+  if (sbState.practiceSubMode === "MOCK") {
+    document.getElementById("view-mock").classList.remove("hidden");
     return;
   }
 
@@ -616,40 +563,632 @@ function renderPracticeSection() {
 
   document.getElementById("bankCategoryTabs").innerHTML = practiceCats.map((c) => {
     const active = appState.bankCategory === c.id;
-    return `<button onclick="setBankCategory('${c.id}')" class="px-3 py-1.5 rounded-lg text-xs font-semibold ${active ? "bg-indigo-600 text-white" : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300"}">${c.label}</button>`; }).join("");  const filtered = getFilteredBankQuestions(); document.getElementById("bankResultCount").textContent = filtered.length; document.getElementById("bankCompletedBadge").textContent = appState.completed.size; document.getElementById("bankBookmarkBadge").textContent = appState.bookmarks.size;  const listEl = document.getElementById("bankQuestionList"); listEl.innerHTML = filtered.map((q) => renderEnhancedQuestionCard(q, "practice")).join(""); renderKaTeX(listEl); }  function renderPyqView() { const pyqSec = document.getElementById("view-pyqs"); pyqSec.classList.remove("hidden");  const pyqPool = EXISTING_QUESTION_BANK.filter((q) => q.source.startsWith("PYQ")); const years = ["ALL", "2025-26", "2024-25", "2023-24", "2022-23"];  const filteredPyqs = pyqPool.filter((q) => { if (sbState.pyqYearFilter !== "ALL" && q.year !== sbState.pyqYearFilter) return false; if (sbState.pyqModuleFilter !== "ALL" && q.moduleId !== sbState.pyqModuleFilter) return false; if (sbState.pyqMarksFilter !== "ALL" && String(q.marks) !== sbState.pyqMarksFilter) return false; if (sbState.pyqSearch) { const hay = `${q.id} ${q.topic}${q.questionHtml}`.toLowerCase();
+    return `<button onclick="setBankCategory('${c.id}')" class="px-3 py-1.5 rounded-xl text-xs font-semibold ${active ? "bg-indigo-600 text-white" : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300"}">${c.label}</button>`;
+  }).join("");
+
+  const filtered = getFilteredBankQuestions();
+  document.getElementById("bankResultCount").textContent = filtered.length;
+  document.getElementById("bankCompletedBadge").textContent = appState.completed.size;
+  document.getElementById("bankBookmarkBadge").textContent = appState.bookmarks.size;
+
+  const listEl = document.getElementById("bankQuestionList");
+  listEl.innerHTML = filtered.map((q) => renderEnhancedQuestionCard(q, "practice")).join("");
+  renderKaTeX(listEl);
+}
+
+// =========================================================================
+// TAB 2: PYQs (Year-wise Previous Year Questions)
+// =========================================================================
+function renderPyqTab() {
+  const switcher = document.getElementById("practiceSubSwitcher");
+  if (switcher) switcher.classList.add("hidden");
+
+  const pyqSec = document.getElementById("view-pyqs");
+  pyqSec.classList.remove("hidden");
+
+  const pyqPool = EXISTING_QUESTION_BANK.filter((q) => q.source.startsWith("PYQ"));
+  const years = ["ALL", "2025-26", "2024-25", "2023-24", "2022-23"];
+
+  const filteredPyqs = pyqPool.filter((q) => {
+    if (sbState.pyqYearFilter !== "ALL" && q.year !== sbState.pyqYearFilter) return false;
+    if (sbState.pyqModuleFilter !== "ALL" && q.moduleId !== sbState.pyqModuleFilter) return false;
+    if (sbState.pyqMarksFilter !== "ALL" && String(q.marks) !== sbState.pyqMarksFilter) return false;
+    if (sbState.pyqSearch) {
+      const hay = `${q.id} ${q.topic} ${q.questionHtml}`.toLowerCase();
       if (!hay.includes(sbState.pyqSearch)) return false;
     }
     return true;
   });
 
   pyqSec.innerHTML = `
-    <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4">
+    <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 class="text-lg font-extrabold text-slate-900 dark:text-white">MAKAUT BS-M301 Previous Year Questions</h2>
-          <p class="text-xs text-slate-500">All 88 official university PYQs (2022–2026) with verified solutions, handwritten uploads & discussions.</p>
+          <h2 class="text-lg font-extrabold text-slate-900 dark:text-white">MAKAUT BS-M301 Previous Year Questions (Year-Wise)</h2>
+          <p class="text-xs text-slate-500">All 88 official university PYQs (2022–2026) with verified solutions, handwritten answer uploads & discussions.</p>
         </div>
         <span class="px-3 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 text-xs font-bold">
-          Showing ${filteredPyqs.length} of${pyqPool.length} PYQs
+          Showing ${filteredPyqs.length} of ${pyqPool.length} PYQs
         </span>
       </div>
 
       <div class="flex flex-wrap gap-2">
-        ${years.map((yr) => ` <button onclick="sbState.pyqYearFilter='${yr}'; renderPyqView();" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${sbState.pyqYearFilter === yr ? "bg-indigo-600 text-white" : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300"}"> ${yr === "ALL" ? "All Years (88)" : `PYQ ${yr} (22)`}
+        ${years.map((yr) => `
+          <button onclick="sbState.pyqYearFilter='${yr}'; renderPyqTab();"
+            class="px-3.5 py-1.5 rounded-xl text-xs font-bold transition ${sbState.pyqYearFilter === yr ? "bg-indigo-600 text-white" : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300"}">
+            ${yr === "ALL" ? "All Years (88)" : `PYQ ${yr} (22)`}
           </button>
         `).join("")}
       </div>
 
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <select onchange="sbState.pyqModuleFilter=this.value; renderPyqView();" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium">
+        <select onchange="sbState.pyqModuleFilter=this.value; renderPyqTab();" class="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium">
           <option value="ALL">All 6 Modules</option>
           ${MODULES.map((m) => `<option value="${m.id}" ${sbState.pyqModuleFilter === m.id ? "selected" : ""}>${m.code}: ${m.title}</option>`).join("")}
         </select>
-        <select onchange="sbState.pyqMarksFilter=this.value; renderPyqView();" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium">
+        <select onchange="sbState.pyqMarksFilter=this.value; renderPyqTab();" class="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium">
           <option value="ALL">All Marks (1M, 5M, 15M)</option>
           <option value="1" ${sbState.pyqMarksFilter === "1" ? "selected" : ""}>Group A — 1 Mark</option>
           <option value="5" ${sbState.pyqMarksFilter === "5" ? "selected" : ""}>Group B — 5 Marks</option>
           <option value="15" ${sbState.pyqMarksFilter === "15" ? "selected" : ""}>Group C — 15 Marks</option>
         </select>
-        <input type="text" value="${sbState.pyqSearch}" oninput="sbState.pyqSearch=this.value.toLowerCase(); renderPyqView();"
-          placeholder="Search PYQs..." class="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text
+        <input type="text" value="${sbState.pyqSearch}" oninput="sbState.pyqSearch=this.value.toLowerCase(); renderPyqTab();"
+          placeholder="Search PYQs..." class="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs" />
+      </div>
+    </div>
+
+    <div id="pyqCardsContainer" class="space-y-4">
+      ${filteredPyqs.map((q) => renderEnhancedQuestionCard(q, "pyq")).join("")}
+    </div>
+  `;
+  renderKaTeX(pyqSec);
+}
+
+// =========================================================================
+// SHARED QUESTION CARD WITH CLOUD BOOKMARK, COMPLETE, ANSWER UPLOAD & COMMENTS
+// =========================================================================
+function renderEnhancedQuestionCard(q, itemType) {
+  const modObj = MODULES.find((m) => m.id === q.moduleId);
+  const sol = SOLUTIONS_MAP[q.id] || { status: "Verified", finalAnswer: "", stepsHtml: "" };
+  const isSolOpen = appState.openSolutions.has(q.id);
+  const isBookmarked = appState.bookmarks.has(q.id);
+  const isCompleted = appState.completed.has(q.id);
+
+  const qSubmissions = sbState.submissions.filter((s) => s.item_id === q.id);
+  const qComments = sbState.comments.filter((c) => c.item_id === q.id);
+
+  return `
+    <article class="bg-white dark:bg-slate-900 rounded-2xl border ${isCompleted ? "border-emerald-400 dark:border-emerald-700" : "border-slate-200 dark:border-slate-800"} p-5 shadow-sm space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="font-mono text-xs font-bold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800">${q.id}</span>
+          <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-900 text-white">${q.source}</span>
+          <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300">${q.marks}M • ${q.difficulty}</span>
+          <span class="text-xs font-medium px-2.5 py-0.5 rounded-full bg-purple-50 dark:bg-purple-950/60 text-purple-800 dark:text-purple-300">${modObj ? modObj.code : q.moduleId}: ${q.topic}</span>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <button onclick="toggleCloudProgress('${itemType}', '${q.id}', 'is_bookmarked')"
+            class="px-2.5 py-1 rounded-lg text-xs font-semibold border ${isBookmarked ? "bg-amber-100 text-amber-900 border-amber-300" : "border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"}">
+            ${isBookmarked ? "★ Bookmarked" : "☆ Bookmark"}
+          </button>
+          <button onclick="toggleCloudProgress('${itemType}', '${q.id}', 'is_completed')"
+            class="px-2.5 py-1 rounded-lg text-xs font-semibold border ${isCompleted ? "bg-emerald-600 text-white border-emerald-600" : "border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"}">
+            ${isCompleted ? "✓ Completed" : "Mark Completed"}
+          </button>
+        </div>
+      </div>
+
+      <div class="text-sm sm:text-base text-slate-900 dark:text-slate-100 leading-relaxed">
+        ${q.questionHtml}
+      </div>
+
+      <div>
+        <button onclick="appState.openSolutions.has('${q.id}') ? appState.openSolutions.delete('${q.id}') : appState.openSolutions.add('${q.id}'); renderCurrentFourTabView();"
+          class="px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm">
+          ${isSolOpen ? "▲ Hide Verified Solution" : "▼ Show Verified Solution"}
+        </button>
+      </div>
+
+      <div class="${isSolOpen ? "block" : "hidden"} rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 p-4 space-y-2.5 text-xs sm:text-sm">
+        <div class="font-bold text-emerald-700 dark:text-emerald-400">Final Answer: <span class="text-slate-900 dark:text-white">${sol.finalAnswer}</span></div>
+        <div class="p-2 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 text-xs"><strong>Formula:</strong> ${sol.formulaUsed}</div>
+        <div class="space-y-2">${sol.stepsHtml}</div>
+      </div>
+
+      <div class="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+        <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-slate-800 dark:text-slate-200">📝 Student Handwritten Answers (${qSubmissions.length})</span>
+          </div>
+          ${qSubmissions.length === 0
+            ? `<p class="text-slate-400">No handwritten solutions uploaded yet.</p>`
+            : `<div class="space-y-2 max-h-40 overflow-y-auto">
+                ${qSubmissions.map((sub) => `
+                  <div class="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2">
+                    <div>
+                      <a href="${sub.file_url}" target="_blank" class="font-bold text-indigo-600 hover:underline">📎 ${sub.title || "Handwritten Solution"}</a>
+                      <div class="text-[11px] text-slate-400">by ${sub.profiles?.full_name || "Student"}</div>
+                    </div>
+                    ${isRegisteredUser() && sbState.user.id === sub.user_id
+                      ? `<button onclick="deleteSubmission('${sub.id}', '${sub.file_path}')" class="text-rose-600 font-semibold hover:underline">Delete</button>`
+                      : ""}
+                  </div>
+                `).join("")}
+              </div>`
+          }
+          <form onsubmit="handleFileSubmission(event, '${itemType}', '${q.id}')" class="flex flex-col sm:flex-row gap-2 pt-1">
+            <input type="file" name="uploadFile" accept="image/jpeg,image/png,image/webp,application/pdf" required
+              class="text-[11px] text-slate-500 file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:bg-indigo-50 file:text-indigo-700 file:font-semibold" />
+            <button type="submit" class="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-indigo-600 text-white font-semibold shrink-0">
+              Upload Answer
+            </button>
+          </form>
+        </div>
+
+        <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-2.5">
+          <span class="font-bold text-slate-800 dark:text-slate-200 block">💬 Student Discussion (${qComments.length})</span>
+          <div class="space-y-1.5 max-h-40 overflow-y-auto">
+            ${qComments.length === 0
+              ? `<p class="text-slate-400">No comments yet. Ask a doubt or share a tip!</p>`
+              : qComments.map((c) => `
+                <div class="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-start justify-between gap-2">
+                  <div>
+                    <span class="font-bold text-indigo-600">${c.profiles?.full_name || "Student"}:</span>
+                    <span class="text-slate-700 dark:text-slate-300">${c.content}</span>
+                  </div>
+                  ${isRegisteredUser() && sbState.user.id === c.user_id
+                    ? `<button onclick="deleteComment('${c.id}')" class="text-rose-500 text-[11px] shrink-0">✕</button>`
+                    : ""}
+                </div>
+              `).join("")}
+          </div>
+          <form onsubmit="handlePostComment(event, '${itemType}', '${q.id}')" class="flex gap-2 pt-1">
+            <input type="text" name="commentText" required placeholder="Write a comment..."
+              class="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs" />
+            <button type="submit" class="px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-semibold">Post</button>
+          </form>
+        </div>
+      </div>
+    </article>
+  `;
+}
+
+// =========================================================================
+// TAB 3: YOUR PROFILE (Personal Details, Completed, Bookmarks, Quiz History, Contributions)
+// =========================================================================
+function renderProfileTab() {
+  const switcher = document.getElementById("practiceSubSwitcher");
+  if (switcher) switcher.classList.add("hidden");
+
+  const profSec = document.getElementById("view-profile");
+  profSec.classList.remove("hidden");
+
+  if (!isRegisteredUser()) {
+    profSec.innerHTML = `
+      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-10 text-center max-w-lg mx-auto space-y-4 shadow-sm">
+        <div class="w-12 h-12 rounded-2xl bg-indigo-100 text-indigo-600 flex items-center justify-center text-2xl mx-auto font-bold">
+          ${sbState.isGuest ? "🕵️" : "👤"}
+        </div>
+        <h2 class="text-lg font-extrabold text-slate-900 dark:text-white">
+          ${sbState.isGuest ? "You Are Browsing in Guest Mode" : "Sign In to Your Student Profile"}
+        </h2>
+        <p class="text-xs text-slate-500 leading-relaxed">
+          ${sbState.isGuest
+            ? "As a Guest, you can freely access all practice questions, PYQs, interactive quizzes, and study notes. Create a free student account or sign in to permanently save your progress, quiz history, and bookmarks."
+            : "Create a free account or sign in to save bookmarks, track completed practice questions & PYQs, record quiz history, and participate in discussions."}
+        </p>
+        <div class="flex flex-wrap justify-center gap-3 pt-2">
+          <button onclick="openSupabaseAuthModal('LOGIN')" class="px-5 py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-bold">Sign In</button>
+          <button onclick="openSupabaseAuthModal('SIGNUP')" class="px-5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold">Create Account</button>
+          ${sbState.isGuest ? `<button onclick="signOutSupabase()" class="px-4 py-2.5 rounded-xl text-rose-600 text-xs font-semibold hover:underline">Exit Guest Mode</button>` : ""}
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  const practiceCompleted = ALL_QUESTIONS.filter((q) => !q.source.startsWith("PYQ") && appState.completed.has(q.id));
+  const pyqCompleted = EXISTING_QUESTION_BANK.filter((q) => q.source.startsWith("PYQ") && appState.completed.has(q.id));
+  const bookmarkedItems = ALL_QUESTIONS.filter((q) => appState.bookmarks.has(q.id));
+  const mySubmissions = sbState.submissions.filter((s) => s.user_id === sbState.user.id);
+
+  profSec.innerHTML = `
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div class="lg:col-span-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4 h-fit">
+        <div class="flex items-center justify-between">
+          <h2 class="text-base font-extrabold text-slate-900 dark:text-white">Personal Details</h2>
+          <button onclick="signOutSupabase()" class="text-xs text-rose-600 font-semibold hover:underline">Sign Out</button>
+        </div>
+        <form onsubmit="updateStudentProfile(event)" class="space-y-3 text-xs">
+          <div>
+            <label class="block font-semibold mb-1">Email</label>
+            <input type="text" disabled value="${sbState.user.email || ""}" class="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-800/50 px-3 py-2 text-slate-500" />
+          </div>
+          <div>
+            <label class="block font-semibold mb-1">Full Name</label>
+            <input id="profFullName" type="text" required value="${sbState.profile?.full_name || ""}"
+              class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2" />
+          </div>
+          <div>
+            <label class="block font-semibold mb-1">MAKAUT College Name</label>
+            <input id="profCollege" type="text" value="${sbState.profile?.college_name || ""}" placeholder="e.g., Heritage Institute of Technology"
+              class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2" />
+          </div>
+          <div>
+            <label class="block font-semibold mb-1">Department / Semester</label>
+            <input id="profDept" type="text" value="${sbState.profile?.department || "B.Tech 3rd Sem"}"
+              class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2" />
+          </div>
+          <button type="submit" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold">
+            Save Profile Details
+          </button>
+        </form>
+      </div>
+
+      <div class="lg:col-span-8 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
+        <div class="flex flex-wrap gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+          <button onclick="sbState.profileSubTab='COMPLETED_Q'; renderProfileTab();" class="px-3 py-1.5 rounded-xl text-xs font-bold ${sbState.profileSubTab === 'COMPLETED_Q' ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800'}">
+            Completed Questions (${practiceCompleted.length})
+          </button>
+          <button onclick="sbState.profileSubTab='BOOKMARKED'; renderProfileTab();" class="px-3 py-1.5 rounded-xl text-xs font-bold ${sbState.profileSubTab === 'BOOKMARKED' ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800'}">
+            Bookmarked (${bookmarkedItems.length})
+          </button>
+          <button onclick="sbState.profileSubTab='COMPLETED_PYQ'; renderProfileTab();" class="px-3 py-1.5 rounded-xl text-xs font-bold ${sbState.profileSubTab === 'COMPLETED_PYQ' ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800'}">
+            Completed PYQs (${pyqCompleted.length})
+          </button>
+          <button onclick="sbState.profileSubTab='QUIZ_HISTORY'; renderProfileTab();" class="px-3 py-1.5 rounded-xl text-xs font-bold ${sbState.profileSubTab === 'QUIZ_HISTORY' ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800'}">
+            Quiz History (${sbState.quizHistory.length})
+          </button>
+          <button onclick="sbState.profileSubTab='CONTRIBUTIONS'; renderProfileTab();" class="px-3 py-1.5 rounded-xl text-xs font-bold ${sbState.profileSubTab === 'CONTRIBUTIONS' ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800'}">
+            My Contributions (${mySubmissions.length})
+          </button>
+        </div>
+
+        <div id="profileSubContent" class="space-y-2.5 text-xs">
+          ${renderProfileSubContent(practiceCompleted, bookmarkedItems, pyqCompleted, mySubmissions)}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderProfileSubContent(practiceCompleted, bookmarkedItems, pyqCompleted, mySubmissions) {
+  if (sbState.profileSubTab === "QUIZ_HISTORY") {
+    if (sbState.quizHistory.length === 0) {
+      return `<p class="text-slate-500 py-6 text-center">No quiz attempts saved yet. Take an Interactive Quiz under Practice Questions to track your scores!</p>`;
+    }
+    return sbState.quizHistory.map((h) => `
+      <div class="p-3 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+        <div>
+          <span class="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 font-bold mr-2">Scope: ${h.scope}</span>
+          <span class="font-semibold">Score: ${h.score} / ${h.total_questions} (${h.accuracy}%)</span>
+        </div>
+        <span class="text-slate-400">${new Date(h.created_at).toLocaleString()}</span>
+      </div>
+    `).join("");
+  }
+
+  if (sbState.profileSubTab === "CONTRIBUTIONS") {
+    if (mySubmissions.length === 0) return `<p class="text-slate-500 py-6 text-center">You haven't uploaded any handwritten answers or notes yet.</p>`;
+    return mySubmissions.map((sub) => `
+      <div class="p-3 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+        <div>
+          <span class="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-bold uppercase mr-1">${sub.item_type}</span>
+          <a href="${sub.file_url}" target="_blank" class="font-bold text-slate-900 dark:text-white hover:underline">${sub.title || sub.item_id}</a>
+          <span class="text-slate-400 ml-2">(${sub.item_id})</span>
+        </div>
+        <button onclick="deleteSubmission('${sub.id}', '${sub.file_path}')" class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-600 font-semibold">Delete</button>
+      </div>
+    `).join("");
+  }
+
+  const list = sbState.profileSubTab === "COMPLETED_Q"
+    ? practiceCompleted
+    : sbState.profileSubTab === "BOOKMARKED"
+      ? bookmarkedItems
+      : pyqCompleted;
+
+  if (list.length === 0) return `<p class="text-slate-500 py-6 text-center">No items recorded in this list yet.</p>`;
+  return list.map((q) => `
+    <div class="p-3 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+      <div>
+        <span class="font-mono font-bold text-indigo-600 mr-1.5">[${q.id}]</span>
+        <span class="font-semibold">${q.topic}</span>
+        <span class="text-slate-400 ml-1">(${q.source} • ${q.marks}M)</span>
+      </div>
+      <button onclick="appState.openSolutions.add('${q.id}'); navigateFourTab('${q.source.startsWith('PYQ') ? 'pyqs' : 'practice'}');"
+        class="px-2.5 py-1 rounded-lg bg-indigo-600 text-white font-semibold">Open</button>
+    </div>
+  `).join("");
+}
+
+// =========================================================================
+// TAB 4: NOTES (Topic-wise Notes + Formula Book + Student Note Uploads & Comments)
+// =========================================================================
+function renderNotesTab() {
+  const switcher = document.getElementById("practiceSubSwitcher");
+  if (switcher) switcher.classList.add("hidden");
+
+  document.getElementById("view-notes").classList.add("hidden");
+  document.getElementById("view-formulas").classList.add("hidden");
+
+  let noteBar = document.getElementById("notesSubSwitcher");
+  if (!noteBar) {
+    noteBar = document.createElement("div");
+    noteBar.id = "notesSubSwitcher";
+    noteBar.className = "max-w-7xl mx-auto mb-5 flex items-center justify-between gap-3 bg-white dark:bg-slate-900 p-3 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm";
+    document.querySelector("main").prepend(noteBar);
+  }
+  noteBar.classList.remove("hidden");
+  noteBar.innerHTML = `
+    <div class="flex gap-2">
+      <button onclick="sbState.notesSubMode='NOTES'; renderNotesTab();" class="px-3.5 py-1.5 rounded-xl text-xs font-bold ${sbState.notesSubMode === 'NOTES' ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800'}">
+        📖 Topic-Wise Study Notes (50 Topics)
+      </button>
+      <button onclick="sbState.notesSubMode='FORMULAS'; renderNotesTab();" class="px-3.5 py-1.5 rounded-xl text-xs font-bold ${sbState.notesSubMode === 'FORMULAS' ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800'}">
+        ∑ Complete Formula Book
+      </button>
+    </div>
+  `;
+
+  if (sbState.notesSubMode === "FORMULAS") {
+    document.getElementById("view-formulas").classList.remove("hidden");
+    renderFormulaBook();
+    return;
+  }
+
+  document.getElementById("view-notes").classList.remove("hidden");
+  renderTopicNotesView();
+
+  const topicKey = `${appState.activeNoteModule}:${appState.activeNoteTopic}`;
+  const noteSubs = sbState.submissions.filter((s) => s.item_type === "note" && s.item_id === topicKey);
+  const noteComms = sbState.comments.filter((c) => c.item_type === "note" && c.item_id === topicKey);
+
+  const article = document.getElementById("topicNoteContent");
+  const extraBox = document.createElement("div");
+  extraBox.className = "pt-5 border-t border-slate-200 dark:border-slate-800 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs";
+  extraBox.innerHTML = `
+    <div class="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-2.5">
+      <h4 class="font-bold text-slate-900 dark:text-white">📄 Student-Contributed Notes & PDFs (${noteSubs.length})</h4>
+      ${noteSubs.length === 0
+        ? `<p class="text-slate-400">No student notes uploaded for this topic yet.</p>`
+        : noteSubs.map((s) => `
+          <div class="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-between">
+            <a href="${s.file_url}" target="_blank" class="font-bold text-indigo-600 hover:underline">📎 ${s.title || "Student Note PDF"}</a>
+            <span class="text-[11px] text-slate-400">by ${s.profiles?.full_name || "Student"}</span>
+          </div>
+        `).join("")}
+      <form onsubmit="handleFileSubmission(event, 'note', '${topicKey.replace(/'/g, "\\'")}')" class="space-y-2 pt-1">
+        <input type="text" name="noteTitle" required placeholder="Note title (e.g., Handwritten Formula Summary)"
+          class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs" />
+        <div class="flex gap-2">
+          <input type="file" name="uploadFile" accept="application/pdf,image/jpeg,image/png" required class="text-[11px] flex-1" />
+          <button type="submit" class="px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-semibold">Upload Note</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-2.5">
+      <h4 class="font-bold text-slate-900 dark:text-white">💬 Topic Discussion (${noteComms.length})</h4>
+      <div class="space-y-1.5 max-h-40 overflow-y-auto">
+        ${noteComms.length === 0
+          ? `<p class="text-slate-400">No comments on this topic yet.</p>`
+          : noteComms.map((c) => `
+            <div class="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+              <span class="font-bold text-indigo-600">${c.profiles?.full_name || "Student"}:</span> ${c.content}
+            </div>
+          `).join("")}
+      </div>
+      <form onsubmit="handlePostComment(event, 'note', '${topicKey.replace(/'/g, "\\'")}')" class="flex gap-2 pt-1">
+        <input type="text" name="commentText" required placeholder="Comment on this note..."
+          class="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs" />
+        <button type="submit" class="px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-semibold">Post</button>
+      </form>
+    </div>
+  `;
+  article.appendChild(extraBox);
+}
+
+// =========================================================================
+// SUPABASE CRUD ACTIONS (PROGRESS, QUIZ HISTORY, PROFILE, UPLOADS, COMMENTS)
+// =========================================================================
+async function saveCloudQuizResult(scope, score, totalQuestions, accuracy, solvedQuestionIds = []) {
+  if (!isRegisteredUser()) return;
+
+  await supabaseClient.from("quiz_history").insert({
+    user_id: sbState.user.id,
+    scope,
+    score,
+    total_questions: totalQuestions,
+    accuracy
+  });
+
+  if (solvedQuestionIds.length > 0) {
+    const rows = solvedQuestionIds.map((qId) => {
+      const itemType = qId.startsWith("2") ? "pyq" : "practice";
+      const existing = sbState.progressMap[`${itemType}_${qId}`];
+      return {
+        user_id: sbState.user.id,
+        item_type: itemType,
+        item_id: qId,
+        is_bookmarked: existing?.is_bookmarked || false,
+        is_completed: true,
+        updated_at: new Date().toISOString()
+      };
+    });
+    await supabaseClient
+      .from("user_progress")
+      .upsert(rows, { onConflict: "user_id,item_type,item_id" });
+  }
+
+  await loadAllBackendData();
+}
+
+async function toggleCloudProgress(itemType, itemId, field) {
+  if (!isRegisteredUser()) {
+    openSupabaseAuthModal("SIGNUP");
+    showToast("Create a free account or sign in to save progress and bookmarks.");
+    return;
+  }
+
+  const key = `${itemType}_${itemId}`;
+  const existing = sbState.progressMap[key] || {
+    user_id: sbState.user.id,
+    item_type: itemType,
+    item_id: itemId,
+    is_bookmarked: false,
+    is_completed: false
+  };
+
+  const updated = { ...existing, [field]: !existing[field], updated_at: new Date().toISOString() };
+  const { error } = await supabaseClient
+    .from("user_progress")
+    .upsert(updated, { onConflict: "user_id,item_type,item_id" });
+
+  if (error) {
+    showToast("Error saving progress: " + error.message);
+    return;
+  }
+
+  await loadAllBackendData();
+  renderCurrentFourTabView();
+  showToast(updated[field] ? "Saved to your profile!" : "Removed from your profile.");
+}
+
+async function updateStudentProfile(e) {
+  e.preventDefault();
+  if (!isRegisteredUser()) return;
+  const full_name = document.getElementById("profFullName").value.trim();
+  const college_name = document.getElementById("profCollege").value.trim();
+  const department = document.getElementById("profDept").value.trim();
+
+  const { error } = await supabaseClient
+    .from("profiles")
+    .upsert({ id: sbState.user.id, full_name, college_name, department });
+
+  if (error) {
+    showToast("Update failed: " + error.message);
+    return;
+  }
+  await loadAllBackendData();
+  renderProfileTab();
+  showToast("Profile updated!");
+}
+
+async function handleFileSubmission(e, itemType, itemId) {
+  e.preventDefault();
+  if (!isRegisteredUser()) {
+    openSupabaseAuthModal("SIGNUP");
+    showToast("Please register or sign in before uploading files.");
+    return;
+  }
+
+  const form = e.target;
+  const file = form.querySelector('input[name="uploadFile"]').files[0];
+  const titleInput = form.querySelector('input[name="noteTitle"]');
+  if (!file) return;
+
+  if (file.size > 10 * 1024 * 1024) {
+    showToast("File must be under 10 MB.");
+    return;
+  }
+
+  showToast("Uploading file...");
+  const cleanName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+  const filePath = `${sbState.user.id}/${Date.now()}_${cleanName}`;
+
+  const { error: uploadError } = await supabaseClient.storage
+    .from("student-uploads")
+    .upload(filePath, file);
+
+  if (uploadError) {
+    showToast("Upload failed: " + uploadError.message);
+    return;
+  }
+
+  const { data: pubData } = supabaseClient.storage
+    .from("student-uploads")
+    .getPublicUrl(filePath);
+
+  const { error: dbError } = await supabaseClient.from("submissions").insert({
+    user_id: sbState.user.id,
+    item_type: itemType,
+    item_id: itemId,
+    title: titleInput ? titleInput.value.trim() : file.name,
+    file_url: pubData.publicUrl,
+    file_path: filePath,
+    file_type: file.type,
+    is_approved: true
+  });
+
+  if (dbError) {
+    showToast("Database error: " + dbError.message);
+    return;
+  }
+
+  form.reset();
+  await loadAllBackendData();
+  renderCurrentFourTabView();
+  showToast("Uploaded successfully!");
+}
+
+async function deleteSubmission(subId, filePath) {
+  if (!isRegisteredUser()) return;
+  await supabaseClient.storage.from("student-uploads").remove([filePath]);
+  await supabaseClient.from("submissions").delete().eq("id", subId);
+  await loadAllBackendData();
+  renderCurrentFourTabView();
+  showToast("Submission deleted.");
+}
+
+async function handlePostComment(e, itemType, itemId) {
+  e.preventDefault();
+  if (!isRegisteredUser()) {
+    openSupabaseAuthModal("SIGNUP");
+    showToast("Please register or sign in before posting a comment.");
+    return;
+  }
+
+  const form = e.target;
+  const input = form.querySelector('input[name="commentText"]');
+  const content = input.value.trim();
+  if (!content) return;
+
+  const { error } = await supabaseClient.from("comments").insert({
+    user_id: sbState.user.id,
+    item_type: itemType,
+    item_id: itemId,
+    content
+  });
+
+  if (error) {
+    showToast("Comment failed: " + error.message);
+    return;
+  }
+
+  input.value = "";
+  await loadAllBackendData();
+  renderCurrentFourTabView();
+  showToast("Comment posted!");
+}
+
+async function deleteComment(commentId) {
+  if (!isRegisteredUser()) return;
+  await supabaseClient.from("comments").delete().eq("id", commentId);
+  await loadAllBackendData();
+  renderCurrentFourTabView();
+  showToast("Comment deleted.");
+}
+
+// Hide notesSubSwitcher when leaving Notes tab
+const _origNavFour = navigateFourTab;
+navigateFourTab = function(tab) {
+  const noteBar = document.getElementById("notesSubSwitcher");
+  if (noteBar && tab !== "notes") noteBar.classList.add("hidden");
+  _origNavFour(tab);
+};
+
+window.addEventListener("load", () => {
+  initSupabaseApp();
+});
