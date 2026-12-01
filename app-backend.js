@@ -1,7 +1,14 @@
 // =========================================================================
 // SUPABASE BACKEND + AUTHENTICATION & UI CONTROLLER (BS-M301)
 // Preserves all 120 questions, solutions, formulas, quizzes & mock tests
+// Includes Official PYQ Question Paper PDFs (View, Download & Upload)
 // =========================================================================
+
+// Optional: If you also upload PDFs directly into a "pdfs/" folder on GitHub,
+// you can list them here (example commented out below):
+const OFFICIAL_PYQ_PDFS = [
+  // { year: "2024-25", title: "MAKAUT BS-M301 Question Paper 2024–25", url: "./pdfs/PYQ-2024-25.pdf" },
+];
 
 const sbState = {
   user: null,
@@ -71,7 +78,6 @@ async function initSupabaseApp() {
 }
 
 function redirectToExistingDashboard() {
-  // Hide sub-switchers from the 4-tab bar and open the existing Student Dashboard view
   const pSw = document.getElementById("practiceSubSwitcher");
   const nSw = document.getElementById("notesSubSwitcher");
   if (pSw) pSw.classList.add("hidden");
@@ -89,7 +95,7 @@ function redirectToExistingDashboard() {
 }
 
 async function loadAllBackendData() {
-  // Fetch public approved submissions (handwritten answers + student notes)
+  // Fetch public approved submissions (handwritten answers, student notes & PYQ PDFs)
   const { data: subs } = await supabaseClient
     .from("submissions")
     .select("*, profiles(full_name, college_name)")
@@ -104,7 +110,6 @@ async function loadAllBackendData() {
   sbState.comments = comms || [];
 
   if (isRegisteredUser()) {
-    // Ensure profile exists & load it
     let { data: prof } = await supabaseClient
       .from("profiles")
       .select("*")
@@ -122,7 +127,6 @@ async function loadAllBackendData() {
     }
     sbState.profile = prof;
 
-    // Sync student name with existing dashboard state
     if (typeof appState !== "undefined") {
       appState.student = {
         name: prof.full_name || sbState.user.email,
@@ -130,7 +134,6 @@ async function loadAllBackendData() {
       };
     }
 
-    // Load personal bookmarks & completed items
     const { data: prog } = await supabaseClient
       .from("user_progress")
       .select("*");
@@ -143,7 +146,6 @@ async function loadAllBackendData() {
       if (row.is_completed) appState.completed.add(row.item_id);
     });
 
-    // Load registered user's quiz history
     const { data: qHist } = await supabaseClient
       .from("quiz_history")
       .select("*")
@@ -185,7 +187,7 @@ function updateHeaderAuthButton() {
   }
 }
 
-// 2. BUILD THE 4 MAIN TABS UI SHELL & COMPLETE AUTH MODAL
+// 2. BUILD THE MAIN TABS UI SHELL & COMPLETE AUTH MODAL
 function buildFourTabShell() {
   const nav = document.getElementById("mainNav");
   nav.innerHTML = `
@@ -206,11 +208,9 @@ function buildFourTabShell() {
     </button>
   `;
 
-  // Brand click goes to Practice Questions
   const brand = document.querySelector("header .cursor-pointer");
   if (brand) brand.setAttribute("onclick", "navigateFourTab('practice')");
 
-  // Inject PYQ view and Profile view containers into <main> if not present
   const mainEl = document.querySelector("main");
   if (!document.getElementById("view-pyqs")) {
     const pyqSec = document.createElement("section");
@@ -225,7 +225,6 @@ function buildFourTabShell() {
     mainEl.appendChild(profSec);
   }
 
-  // Complete Authentication Modal (Sign In, Register, Forgot Password, Reset Password, Guest Login)
   const authModal = document.getElementById("authModal");
   authModal.innerHTML = `
     <div class="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-4">
@@ -237,7 +236,6 @@ function buildFourTabShell() {
         <button onclick="closeAuthModal()" class="text-slate-400 hover:text-slate-700 font-bold text-sm">✕</button>
       </div>
 
-      <!-- Mode Switcher (Hidden during Forgot/Reset Password) -->
       <div id="sbAuthModeTabs" class="grid grid-cols-2 gap-2 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold">
         <button type="button" id="tabLoginMode" onclick="switchAuthTab('LOGIN')" class="py-1.5 rounded-lg bg-white dark:bg-slate-900 text-indigo-600 shadow-sm">Sign In</button>
         <button type="button" id="tabSignupMode" onclick="switchAuthTab('SIGNUP')" class="py-1.5 rounded-lg text-slate-600 dark:text-slate-300">Create Account</button>
@@ -290,7 +288,6 @@ function buildFourTabShell() {
         </div>
       </form>
 
-      <!-- Divider & Guest Login -->
       <div id="guestLoginSection" class="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
         <button type="button" onclick="handleGuestLogin()" id="sbGuestBtn"
           class="w-full py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 font-bold text-xs transition">
@@ -383,7 +380,6 @@ async function handleSupabaseAuthSubmit(e) {
 
   try {
     if (mode === "SIGNUP") {
-      // If currently signed in as guest, sign out first so a clean registered user is created
       if (sbState.isGuest) {
         await supabaseClient.auth.signOut();
       }
@@ -476,7 +472,7 @@ async function signOutSupabase() {
   openSupabaseAuthModal("LOGIN");
 }
 
-// 3. NAVIGATION BETWEEN THE 4 MAIN TABS
+// 3. NAVIGATION BETWEEN MAIN TABS
 function navigateFourTab(tab) {
   appState.currentView = tab;
   document.querySelectorAll(".app-view").forEach((el) => el.classList.add("hidden"));
@@ -577,7 +573,7 @@ function renderPracticeTab() {
 }
 
 // =========================================================================
-// TAB 2: PYQs (Year-wise Previous Year Questions)
+// TAB 2: PYQs (Official PYQ PDFs + Year-wise Previous Year Questions)
 // =========================================================================
 function renderPyqTab() {
   const switcher = document.getElementById("practiceSubSwitcher");
@@ -589,18 +585,123 @@ function renderPyqTab() {
   const pyqPool = EXISTING_QUESTION_BANK.filter((q) => q.source.startsWith("PYQ"));
   const years = ["ALL", "2025-26", "2024-25", "2023-24", "2022-23"];
 
+  // Combine static GitHub PDFs + Supabase-uploaded PYQ PDFs
+  const uploadedPdfs = sbState.submissions
+    .filter((s) => s.item_type === "pyq" && s.item_id && s.item_id.startsWith("PYQ_PDF_"))
+    .map((s) => ({
+      id: s.id,
+      year: s.item_id.replace("PYQ_PDF_", ""),
+      title: s.title || `MAKAUT BS-M301 PYQ (${s.item_id.replace("PYQ_PDF_", "")})`,
+      url: s.file_url,
+      filePath: s.file_path,
+      userId: s.user_id,
+      uploader: s.profiles?.full_name || "Student",
+      isUploaded: true
+    }));
+
+  const staticPdfs = OFFICIAL_PYQ_PDFS.map((p) => ({
+    ...p,
+    uploader: "Official Paper",
+    isUploaded: false
+  }));
+
+  const allPyqPdfs = [...staticPdfs, ...uploadedPdfs];
+  const filteredPdfs = allPyqPdfs.filter(
+    (pdf) => sbState.pyqYearFilter === "ALL" || pdf.year === sbState.pyqYearFilter
+  );
+
   const filteredPyqs = pyqPool.filter((q) => {
     if (sbState.pyqYearFilter !== "ALL" && q.year !== sbState.pyqYearFilter) return false;
     if (sbState.pyqModuleFilter !== "ALL" && q.moduleId !== sbState.pyqModuleFilter) return false;
     if (sbState.pyqMarksFilter !== "ALL" && String(q.marks) !== sbState.pyqMarksFilter) return false;
     if (sbState.pyqSearch) {
-      const hay = `${q.id} ${q.topic} ${q.questionHtml}`.toLowerCase();
+      const hay = `${q.id} ${q.topic}${q.questionHtml}`.toLowerCase();
       if (!hay.includes(sbState.pyqSearch)) return false;
     }
     return true;
   });
 
   pyqSec.innerHTML = `
+    <!-- PYQ Question Papers (PDFs) Box -->
+    <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+        <div>
+          <h2 class="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">📄 MAKAUT PYQ Question Papers (PDF)</h2>
+          <p class="text-xs text-slate-500">View, download, or upload full previous year question paper PDFs.</p>
+        </div>
+        <span class="px-3 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
+          ${filteredPdfs.length} PDF${filteredPdfs.length === 1 ? "" : "s"} Available
+        </span>
+      </div>
+
+      ${filteredPdfs.length === 0
+        ? `<p class="text-xs text-slate-400 py-2">No PYQ PDFs added for ${sbState.pyqYearFilter === "ALL" ? "any year" : sbState.pyqYearFilter} yet. Upload one below!</p>`
+        : `<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            ${filteredPdfs.map((pdf) => `
+              <div class="p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 flex flex-col justify-between gap-3">
+                <div>
+                  <div class="flex items-center justify-between gap-2 mb-1">
+                    <span class="px-2 py-0.5 rounded bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 text-[11px] font-bold">
+                      ${pdf.year}
+                    </span>
+                    <span class="text-[11px] text-slate-400">by ${pdf.uploader}</span>
+                  </div>
+                  <div class="text-xs sm:text-sm font-bold text-slate-900 dark:text-white break-words">${pdf.title}</div>
+                </div>
+                <div class="flex items-center gap-2 pt-1">
+                  <a href="${pdf.url}" target="_blank" rel="noopener noreferrer"
+                    class="flex-1 text-center py-1.5 px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition">
+                    👁 View PDF
+                  </a>
+                  <a href="${pdf.url}" download
+                    class="flex-1 text-center py-1.5 px-2.5 rounded-lg border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-semibold transition">
+                    ⬇ Download
+                  </a>
+                  ${pdf.isUploaded && isRegisteredUser() && sbState.user.id === pdf.userId
+                    ? `<button onclick="deleteSubmission('${pdf.id}', '${pdf.filePath}')" title="Delete PDF"
+                        class="py-1.5 px-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 text-rose-600 text-xs font-semibold hover:underline">
+                        ✕
+                      </button>`
+                    : ""}
+                </div>
+              </div>
+            `).join("")}
+          </div>`
+      }
+
+      <!-- Upload PYQ PDF Form -->
+      <form onsubmit="handlePyqPdfUpload(event)" class="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end text-xs">
+        <div class="sm:col-span-2">
+          <label class="block font-semibold text-slate-600 dark:text-slate-300 mb-1">PYQ Year</label>
+          <select name="pdfYear" required class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-2 text-xs font-medium">
+            <option value="2025-26">2025-26</option>
+            <option value="2024-25">2024-25</option>
+            <option value="2023-24">2023-24</option>
+            <option value="2022-23">2022-23</option>
+            <option value="2021-22">2021-22</option>
+            <option value="2020-21">2020-21</option>
+            <option value="Other">Other</option>
+          </select>
+        </div>
+        <div class="sm:col-span-4">
+          <label class="block font-semibold text-slate-600 dark:text-slate-300 mb-1">Paper Title</label>
+          <input type="text" name="pdfTitle" required placeholder="e.g., MAKAUT BS-M301 2024-25 Question Paper"
+            class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs" />
+        </div>
+        <div class="sm:col-span-4">
+          <label class="block font-semibold text-slate-600 dark:text-slate-300 mb-1">Select PDF File (max 10 MB)</label>
+          <input type="file" name="pdfFile" accept="application/pdf,.pdf" required
+            class="w-full text-[11px] text-slate-500 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-indigo-50 file:text-indigo-700 file:font-semibold" />
+        </div>
+        <div class="sm:col-span-2">
+          <button type="submit" class="w-full py-2 px-3 rounded-xl bg-slate-900 dark:bg-indigo-600 hover:opacity-90 text-white font-bold text-xs transition">
+            + Upload PDF
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Year-Wise Solved PYQ Question Bank -->
     <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
@@ -608,7 +709,7 @@ function renderPyqTab() {
           <p class="text-xs text-slate-500">All 88 official university PYQs (2022–2026) with verified solutions, handwritten answer uploads & discussions.</p>
         </div>
         <span class="px-3 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 text-xs font-bold">
-          Showing ${filteredPyqs.length} of ${pyqPool.length} PYQs
+          Showing ${filteredPyqs.length} of${pyqPool.length} PYQs
         </span>
       </div>
 
@@ -755,7 +856,7 @@ function renderEnhancedQuestionCard(q, itemType) {
 }
 
 // =========================================================================
-// TAB 3: YOUR PROFILE (Personal Details, Completed, Bookmarks, Quiz History, Contributions)
+// TAB 3: YOUR PROFILE
 // =========================================================================
 function renderProfileTab() {
   const switcher = document.getElementById("practiceSubSwitcher");
@@ -798,397 +899,4 @@ function renderProfileTab() {
       <div class="lg:col-span-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4 h-fit">
         <div class="flex items-center justify-between">
           <h2 class="text-base font-extrabold text-slate-900 dark:text-white">Personal Details</h2>
-          <button onclick="signOutSupabase()" class="text-xs text-rose-600 font-semibold hover:underline">Sign Out</button>
-        </div>
-        <form onsubmit="updateStudentProfile(event)" class="space-y-3 text-xs">
-          <div>
-            <label class="block font-semibold mb-1">Email</label>
-            <input type="text" disabled value="${sbState.user.email || ""}" class="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-800/50 px-3 py-2 text-slate-500" />
-          </div>
-          <div>
-            <label class="block font-semibold mb-1">Full Name</label>
-            <input id="profFullName" type="text" required value="${sbState.profile?.full_name || ""}"
-              class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2" />
-          </div>
-          <div>
-            <label class="block font-semibold mb-1">MAKAUT College Name</label>
-            <input id="profCollege" type="text" value="${sbState.profile?.college_name || ""}" placeholder="e.g., Heritage Institute of Technology"
-              class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2" />
-          </div>
-          <div>
-            <label class="block font-semibold mb-1">Department / Semester</label>
-            <input id="profDept" type="text" value="${sbState.profile?.department || "B.Tech 3rd Sem"}"
-              class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2" />
-          </div>
-          <button type="submit" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold">
-            Save Profile Details
-          </button>
-        </form>
-      </div>
-
-      <div class="lg:col-span-8 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
-        <div class="flex flex-wrap gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
-          <button onclick="sbState.profileSubTab='COMPLETED_Q'; renderProfileTab();" class="px-3 py-1.5 rounded-xl text-xs font-bold ${sbState.profileSubTab === 'COMPLETED_Q' ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800'}">
-            Completed Questions (${practiceCompleted.length})
-          </button>
-          <button onclick="sbState.profileSubTab='BOOKMARKED'; renderProfileTab();" class="px-3 py-1.5 rounded-xl text-xs font-bold ${sbState.profileSubTab === 'BOOKMARKED' ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800'}">
-            Bookmarked (${bookmarkedItems.length})
-          </button>
-          <button onclick="sbState.profileSubTab='COMPLETED_PYQ'; renderProfileTab();" class="px-3 py-1.5 rounded-xl text-xs font-bold ${sbState.profileSubTab === 'COMPLETED_PYQ' ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800'}">
-            Completed PYQs (${pyqCompleted.length})
-          </button>
-          <button onclick="sbState.profileSubTab='QUIZ_HISTORY'; renderProfileTab();" class="px-3 py-1.5 rounded-xl text-xs font-bold ${sbState.profileSubTab === 'QUIZ_HISTORY' ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800'}">
-            Quiz History (${sbState.quizHistory.length})
-          </button>
-          <button onclick="sbState.profileSubTab='CONTRIBUTIONS'; renderProfileTab();" class="px-3 py-1.5 rounded-xl text-xs font-bold ${sbState.profileSubTab === 'CONTRIBUTIONS' ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800'}">
-            My Contributions (${mySubmissions.length})
-          </button>
-        </div>
-
-        <div id="profileSubContent" class="space-y-2.5 text-xs">
-          ${renderProfileSubContent(practiceCompleted, bookmarkedItems, pyqCompleted, mySubmissions)}
-        </div>
-      </div>
-    </div>
-  `;
-}
-
-function renderProfileSubContent(practiceCompleted, bookmarkedItems, pyqCompleted, mySubmissions) {
-  if (sbState.profileSubTab === "QUIZ_HISTORY") {
-    if (sbState.quizHistory.length === 0) {
-      return `<p class="text-slate-500 py-6 text-center">No quiz attempts saved yet. Take an Interactive Quiz under Practice Questions to track your scores!</p>`;
-    }
-    return sbState.quizHistory.map((h) => `
-      <div class="p-3 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-        <div>
-          <span class="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 font-bold mr-2">Scope: ${h.scope}</span>
-          <span class="font-semibold">Score: ${h.score} / ${h.total_questions} (${h.accuracy}%)</span>
-        </div>
-        <span class="text-slate-400">${new Date(h.created_at).toLocaleString()}</span>
-      </div>
-    `).join("");
-  }
-
-  if (sbState.profileSubTab === "CONTRIBUTIONS") {
-    if (mySubmissions.length === 0) return `<p class="text-slate-500 py-6 text-center">You haven't uploaded any handwritten answers or notes yet.</p>`;
-    return mySubmissions.map((sub) => `
-      <div class="p-3 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-        <div>
-          <span class="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-bold uppercase mr-1">${sub.item_type}</span>
-          <a href="${sub.file_url}" target="_blank" class="font-bold text-slate-900 dark:text-white hover:underline">${sub.title || sub.item_id}</a>
-          <span class="text-slate-400 ml-2">(${sub.item_id})</span>
-        </div>
-        <button onclick="deleteSubmission('${sub.id}', '${sub.file_path}')" class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-600 font-semibold">Delete</button>
-      </div>
-    `).join("");
-  }
-
-  const list = sbState.profileSubTab === "COMPLETED_Q"
-    ? practiceCompleted
-    : sbState.profileSubTab === "BOOKMARKED"
-      ? bookmarkedItems
-      : pyqCompleted;
-
-  if (list.length === 0) return `<p class="text-slate-500 py-6 text-center">No items recorded in this list yet.</p>`;
-  return list.map((q) => `
-    <div class="p-3 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-      <div>
-        <span class="font-mono font-bold text-indigo-600 mr-1.5">[${q.id}]</span>
-        <span class="font-semibold">${q.topic}</span>
-        <span class="text-slate-400 ml-1">(${q.source} • ${q.marks}M)</span>
-      </div>
-      <button onclick="appState.openSolutions.add('${q.id}'); navigateFourTab('${q.source.startsWith('PYQ') ? 'pyqs' : 'practice'}');"
-        class="px-2.5 py-1 rounded-lg bg-indigo-600 text-white font-semibold">Open</button>
-    </div>
-  `).join("");
-}
-
-// =========================================================================
-// TAB 4: NOTES (Topic-wise Notes + Formula Book + Student Note Uploads & Comments)
-// =========================================================================
-function renderNotesTab() {
-  const switcher = document.getElementById("practiceSubSwitcher");
-  if (switcher) switcher.classList.add("hidden");
-
-  document.getElementById("view-notes").classList.add("hidden");
-  document.getElementById("view-formulas").classList.add("hidden");
-
-  let noteBar = document.getElementById("notesSubSwitcher");
-  if (!noteBar) {
-    noteBar = document.createElement("div");
-    noteBar.id = "notesSubSwitcher";
-    noteBar.className = "max-w-7xl mx-auto mb-5 flex items-center justify-between gap-3 bg-white dark:bg-slate-900 p-3 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm";
-    document.querySelector("main").prepend(noteBar);
-  }
-  noteBar.classList.remove("hidden");
-  noteBar.innerHTML = `
-    <div class="flex gap-2">
-      <button onclick="sbState.notesSubMode='NOTES'; renderNotesTab();" class="px-3.5 py-1.5 rounded-xl text-xs font-bold ${sbState.notesSubMode === 'NOTES' ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800'}">
-        📖 Topic-Wise Study Notes (50 Topics)
-      </button>
-      <button onclick="sbState.notesSubMode='FORMULAS'; renderNotesTab();" class="px-3.5 py-1.5 rounded-xl text-xs font-bold ${sbState.notesSubMode === 'FORMULAS' ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800'}">
-        ∑ Complete Formula Book
-      </button>
-    </div>
-  `;
-
-  if (sbState.notesSubMode === "FORMULAS") {
-    document.getElementById("view-formulas").classList.remove("hidden");
-    renderFormulaBook();
-    return;
-  }
-
-  document.getElementById("view-notes").classList.remove("hidden");
-  renderTopicNotesView();
-
-  const topicKey = `${appState.activeNoteModule}:${appState.activeNoteTopic}`;
-  const noteSubs = sbState.submissions.filter((s) => s.item_type === "note" && s.item_id === topicKey);
-  const noteComms = sbState.comments.filter((c) => c.item_type === "note" && c.item_id === topicKey);
-
-  const article = document.getElementById("topicNoteContent");
-  const extraBox = document.createElement("div");
-  extraBox.className = "pt-5 border-t border-slate-200 dark:border-slate-800 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs";
-  extraBox.innerHTML = `
-    <div class="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-2.5">
-      <h4 class="font-bold text-slate-900 dark:text-white">📄 Student-Contributed Notes & PDFs (${noteSubs.length})</h4>
-      ${noteSubs.length === 0
-        ? `<p class="text-slate-400">No student notes uploaded for this topic yet.</p>`
-        : noteSubs.map((s) => `
-          <div class="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-between">
-            <a href="${s.file_url}" target="_blank" class="font-bold text-indigo-600 hover:underline">📎 ${s.title || "Student Note PDF"}</a>
-            <span class="text-[11px] text-slate-400">by ${s.profiles?.full_name || "Student"}</span>
-          </div>
-        `).join("")}
-      <form onsubmit="handleFileSubmission(event, 'note', '${topicKey.replace(/'/g, "\\'")}')" class="space-y-2 pt-1">
-        <input type="text" name="noteTitle" required placeholder="Note title (e.g., Handwritten Formula Summary)"
-          class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs" />
-        <div class="flex gap-2">
-          <input type="file" name="uploadFile" accept="application/pdf,image/jpeg,image/png" required class="text-[11px] flex-1" />
-          <button type="submit" class="px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-semibold">Upload Note</button>
-        </div>
-      </form>
-    </div>
-
-    <div class="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-2.5">
-      <h4 class="font-bold text-slate-900 dark:text-white">💬 Topic Discussion (${noteComms.length})</h4>
-      <div class="space-y-1.5 max-h-40 overflow-y-auto">
-        ${noteComms.length === 0
-          ? `<p class="text-slate-400">No comments on this topic yet.</p>`
-          : noteComms.map((c) => `
-            <div class="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
-              <span class="font-bold text-indigo-600">${c.profiles?.full_name || "Student"}:</span> ${c.content}
-            </div>
-          `).join("")}
-      </div>
-      <form onsubmit="handlePostComment(event, 'note', '${topicKey.replace(/'/g, "\\'")}')" class="flex gap-2 pt-1">
-        <input type="text" name="commentText" required placeholder="Comment on this note..."
-          class="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs" />
-        <button type="submit" class="px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-semibold">Post</button>
-      </form>
-    </div>
-  `;
-  article.appendChild(extraBox);
-}
-
-// =========================================================================
-// SUPABASE CRUD ACTIONS (PROGRESS, QUIZ HISTORY, PROFILE, UPLOADS, COMMENTS)
-// =========================================================================
-async function saveCloudQuizResult(scope, score, totalQuestions, accuracy, solvedQuestionIds = []) {
-  if (!isRegisteredUser()) return;
-
-  await supabaseClient.from("quiz_history").insert({
-    user_id: sbState.user.id,
-    scope,
-    score,
-    total_questions: totalQuestions,
-    accuracy
-  });
-
-  if (solvedQuestionIds.length > 0) {
-    const rows = solvedQuestionIds.map((qId) => {
-      const itemType = qId.startsWith("2") ? "pyq" : "practice";
-      const existing = sbState.progressMap[`${itemType}_${qId}`];
-      return {
-        user_id: sbState.user.id,
-        item_type: itemType,
-        item_id: qId,
-        is_bookmarked: existing?.is_bookmarked || false,
-        is_completed: true,
-        updated_at: new Date().toISOString()
-      };
-    });
-    await supabaseClient
-      .from("user_progress")
-      .upsert(rows, { onConflict: "user_id,item_type,item_id" });
-  }
-
-  await loadAllBackendData();
-}
-
-async function toggleCloudProgress(itemType, itemId, field) {
-  if (!isRegisteredUser()) {
-    openSupabaseAuthModal("SIGNUP");
-    showToast("Create a free account or sign in to save progress and bookmarks.");
-    return;
-  }
-
-  const key = `${itemType}_${itemId}`;
-  const existing = sbState.progressMap[key] || {
-    user_id: sbState.user.id,
-    item_type: itemType,
-    item_id: itemId,
-    is_bookmarked: false,
-    is_completed: false
-  };
-
-  const updated = { ...existing, [field]: !existing[field], updated_at: new Date().toISOString() };
-  const { error } = await supabaseClient
-    .from("user_progress")
-    .upsert(updated, { onConflict: "user_id,item_type,item_id" });
-
-  if (error) {
-    showToast("Error saving progress: " + error.message);
-    return;
-  }
-
-  await loadAllBackendData();
-  renderCurrentFourTabView();
-  showToast(updated[field] ? "Saved to your profile!" : "Removed from your profile.");
-}
-
-async function updateStudentProfile(e) {
-  e.preventDefault();
-  if (!isRegisteredUser()) return;
-  const full_name = document.getElementById("profFullName").value.trim();
-  const college_name = document.getElementById("profCollege").value.trim();
-  const department = document.getElementById("profDept").value.trim();
-
-  const { error } = await supabaseClient
-    .from("profiles")
-    .upsert({ id: sbState.user.id, full_name, college_name, department });
-
-  if (error) {
-    showToast("Update failed: " + error.message);
-    return;
-  }
-  await loadAllBackendData();
-  renderProfileTab();
-  showToast("Profile updated!");
-}
-
-async function handleFileSubmission(e, itemType, itemId) {
-  e.preventDefault();
-  if (!isRegisteredUser()) {
-    openSupabaseAuthModal("SIGNUP");
-    showToast("Please register or sign in before uploading files.");
-    return;
-  }
-
-  const form = e.target;
-  const file = form.querySelector('input[name="uploadFile"]').files[0];
-  const titleInput = form.querySelector('input[name="noteTitle"]');
-  if (!file) return;
-
-  if (file.size > 10 * 1024 * 1024) {
-    showToast("File must be under 10 MB.");
-    return;
-  }
-
-  showToast("Uploading file...");
-  const cleanName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-  const filePath = `${sbState.user.id}/${Date.now()}_${cleanName}`;
-
-  const { error: uploadError } = await supabaseClient.storage
-    .from("student-uploads")
-    .upload(filePath, file);
-
-  if (uploadError) {
-    showToast("Upload failed: " + uploadError.message);
-    return;
-  }
-
-  const { data: pubData } = supabaseClient.storage
-    .from("student-uploads")
-    .getPublicUrl(filePath);
-
-  const { error: dbError } = await supabaseClient.from("submissions").insert({
-    user_id: sbState.user.id,
-    item_type: itemType,
-    item_id: itemId,
-    title: titleInput ? titleInput.value.trim() : file.name,
-    file_url: pubData.publicUrl,
-    file_path: filePath,
-    file_type: file.type,
-    is_approved: true
-  });
-
-  if (dbError) {
-    showToast("Database error: " + dbError.message);
-    return;
-  }
-
-  form.reset();
-  await loadAllBackendData();
-  renderCurrentFourTabView();
-  showToast("Uploaded successfully!");
-}
-
-async function deleteSubmission(subId, filePath) {
-  if (!isRegisteredUser()) return;
-  await supabaseClient.storage.from("student-uploads").remove([filePath]);
-  await supabaseClient.from("submissions").delete().eq("id", subId);
-  await loadAllBackendData();
-  renderCurrentFourTabView();
-  showToast("Submission deleted.");
-}
-
-async function handlePostComment(e, itemType, itemId) {
-  e.preventDefault();
-  if (!isRegisteredUser()) {
-    openSupabaseAuthModal("SIGNUP");
-    showToast("Please register or sign in before posting a comment.");
-    return;
-  }
-
-  const form = e.target;
-  const input = form.querySelector('input[name="commentText"]');
-  const content = input.value.trim();
-  if (!content) return;
-
-  const { error } = await supabaseClient.from("comments").insert({
-    user_id: sbState.user.id,
-    item_type: itemType,
-    item_id: itemId,
-    content
-  });
-
-  if (error) {
-    showToast("Comment failed: " + error.message);
-    return;
-  }
-
-  input.value = "";
-  await loadAllBackendData();
-  renderCurrentFourTabView();
-  showToast("Comment posted!");
-}
-
-async function deleteComment(commentId) {
-  if (!isRegisteredUser()) return;
-  await supabaseClient.from("comments").delete().eq("id", commentId);
-  await loadAllBackendData();
-  renderCurrentFourTabView();
-  showToast("Comment deleted.");
-}
-
-// Hide notesSubSwitcher when leaving Notes tab
-const _origNavFour = navigateFourTab;
-navigateFourTab = function(tab) {
-  const noteBar = document.getElementById("notesSubSwitcher");
-  if (noteBar && tab !== "notes") noteBar.classList.add("hidden");
-  _origNavFour(tab);
-};
-
-window.addEventListener("load", () => {
-  initSupabaseApp();
-});
+          <button onclick="signOutSupabase()" class="text-xs text-rose
