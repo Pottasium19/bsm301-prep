@@ -5,7 +5,7 @@
 // =========================================================================
 
 // IMPORTANT: Put the exact email you use to sign in on your website here
-const ADMIN_EMAIL = "YOUR_EMAIL_HERE@gmail.com";
+const ADMIN_EMAIL = "k3158626@gmail.com";
 
 const sbState = {
   user: null,
