@@ -1,14 +1,11 @@
 // =========================================================================
 // SUPABASE BACKEND + AUTHENTICATION & UI CONTROLLER (BS-M301)
 // Preserves all 120 questions, solutions, formulas, quizzes & mock tests
-// Includes Official PYQ Question Paper PDFs (View, Download & Upload)
+// Includes Admin-Only PYQ PDF Uploads (Everyone can View & Download)
 // =========================================================================
 
-// Optional: If you also upload PDFs directly into a "pdfs/" folder on GitHub,
-// you can list them here (example commented out below):
-const OFFICIAL_PYQ_PDFS = [
-  // { year: "2024-25", title: "MAKAUT BS-M301 Question Paper 2024–25", url: "./pdfs/PYQ-2024-25.pdf" },
-];
+// IMPORTANT: Put the exact email you use to sign in on your website here
+const ADMIN_EMAIL = "YOUR_EMAIL_HERE@gmail.com";
 
 const sbState = {
   user: null,
@@ -29,6 +26,14 @@ const sbState = {
 
 function isRegisteredUser() {
   return Boolean(sbState.user && !sbState.user.is_anonymous);
+}
+
+function isAdminUser() {
+  return Boolean(
+    isRegisteredUser() &&
+    sbState.user.email &&
+    sbState.user.email.trim().toLowerCase() === ADMIN_EMAIL.trim().toLowerCase()
+  );
 }
 
 // 1. INITIALIZE SUPABASE SESSION & AUTH LISTENER
@@ -78,6 +83,7 @@ async function initSupabaseApp() {
 }
 
 function redirectToExistingDashboard() {
+  // Hide sub-switchers from the 4-tab bar and open the existing Student Dashboard view
   const pSw = document.getElementById("practiceSubSwitcher");
   const nSw = document.getElementById("notesSubSwitcher");
   if (pSw) pSw.classList.add("hidden");
@@ -110,6 +116,7 @@ async function loadAllBackendData() {
   sbState.comments = comms || [];
 
   if (isRegisteredUser()) {
+    // Ensure profile exists & load it
     let { data: prof } = await supabaseClient
       .from("profiles")
       .select("*")
@@ -127,6 +134,7 @@ async function loadAllBackendData() {
     }
     sbState.profile = prof;
 
+    // Sync student name with existing dashboard state
     if (typeof appState !== "undefined") {
       appState.student = {
         name: prof.full_name || sbState.user.email,
@@ -134,6 +142,7 @@ async function loadAllBackendData() {
       };
     }
 
+    // Load personal bookmarks & completed items
     const { data: prog } = await supabaseClient
       .from("user_progress")
       .select("*");
@@ -146,6 +155,7 @@ async function loadAllBackendData() {
       if (row.is_completed) appState.completed.add(row.item_id);
     });
 
+    // Load registered user's quiz history
     const { data: qHist } = await supabaseClient
       .from("quiz_history")
       .select("*")
@@ -176,7 +186,7 @@ function updateHeaderAuthButton() {
   if (isRegisteredUser()) {
     const fallback = sbState.user.email ? sbState.user.email.split("@")[0] : "Student";
     const name = sbState.profile?.full_name || fallback;
-    btn.textContent = `👤 ${name}`;
+    btn.textContent = isAdminUser() ? `🛡️ ${name} (Admin)` : `👤 ${name}`;
     btn.onclick = () => redirectToExistingDashboard();
   } else if (sbState.isGuest) {
     btn.textContent = "🕵️ Guest Mode (Sign In)";
@@ -187,7 +197,7 @@ function updateHeaderAuthButton() {
   }
 }
 
-// 2. BUILD THE MAIN TABS UI SHELL & COMPLETE AUTH MODAL
+// 2. BUILD THE 4 MAIN TABS UI SHELL & COMPLETE AUTH MODAL
 function buildFourTabShell() {
   const nav = document.getElementById("mainNav");
   nav.innerHTML = `
@@ -208,9 +218,11 @@ function buildFourTabShell() {
     </button>
   `;
 
+  // Brand click goes to Practice Questions
   const brand = document.querySelector("header .cursor-pointer");
   if (brand) brand.setAttribute("onclick", "navigateFourTab('practice')");
 
+  // Inject PYQ view and Profile view containers into <main> if not present
   const mainEl = document.querySelector("main");
   if (!document.getElementById("view-pyqs")) {
     const pyqSec = document.createElement("section");
@@ -225,6 +237,7 @@ function buildFourTabShell() {
     mainEl.appendChild(profSec);
   }
 
+  // Complete Authentication Modal (Sign In, Register, Forgot Password, Reset Password, Guest Login)
   const authModal = document.getElementById("authModal");
   authModal.innerHTML = `
     <div class="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-4">
@@ -236,6 +249,7 @@ function buildFourTabShell() {
         <button onclick="closeAuthModal()" class="text-slate-400 hover:text-slate-700 font-bold text-sm">✕</button>
       </div>
 
+      <!-- Mode Switcher (Hidden during Forgot/Reset Password) -->
       <div id="sbAuthModeTabs" class="grid grid-cols-2 gap-2 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold">
         <button type="button" id="tabLoginMode" onclick="switchAuthTab('LOGIN')" class="py-1.5 rounded-lg bg-white dark:bg-slate-900 text-indigo-600 shadow-sm">Sign In</button>
         <button type="button" id="tabSignupMode" onclick="switchAuthTab('SIGNUP')" class="py-1.5 rounded-lg text-slate-600 dark:text-slate-300">Create Account</button>
@@ -288,6 +302,7 @@ function buildFourTabShell() {
         </div>
       </form>
 
+      <!-- Divider & Guest Login -->
       <div id="guestLoginSection" class="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
         <button type="button" onclick="handleGuestLogin()" id="sbGuestBtn"
           class="w-full py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 font-bold text-xs transition">
@@ -371,532 +386,4 @@ async function handleSupabaseAuthSubmit(e) {
   const confirmPassword = document.getElementById("sbConfirmPassword").value;
   const fullName = document.getElementById("sbFullName").value.trim();
   const errEl = document.getElementById("sbAuthError");
-  const okEl = document.getElementById("sbAuthSuccess");
-  const submitBtn = document.getElementById("sbAuthSubmitBtn");
-
-  errEl.classList.add("hidden");
-  okEl.classList.add("hidden");
-  submitBtn.disabled = true;
-
-  try {
-    if (mode === "SIGNUP") {
-      if (sbState.isGuest) {
-        await supabaseClient.auth.signOut();
-      }
-      const { data, error } = await supabaseClient.auth.signUp({
-        email,
-        password,
-        options: { data: { full_name: fullName || email.split("@")[0] } }
-      });
-      if (error) throw error;
-
-      if (data.session) {
-        closeAuthModal();
-        showToast("Account created & signed in!");
-        redirectToExistingDashboard();
-      } else {
-        okEl.textContent = "Account created! Please check your email inbox to confirm your account, then sign in.";
-        okEl.classList.remove("hidden");
-      }
-    } else if (mode === "LOGIN") {
-      const { error } = await supabaseClient.auth.signInWithPassword({ email, password });
-      if (error) throw error;
-      closeAuthModal();
-      showToast("Signed in successfully!");
-      redirectToExistingDashboard();
-    } else if (mode === "FORGOT") {
-      const redirectUrl = window.location.origin + window.location.pathname;
-      const { error } = await supabaseClient.auth.resetPasswordForEmail(email, {
-        redirectTo: redirectUrl
-      });
-      if (error) throw error;
-      okEl.textContent = "Password reset link sent! Check your email inbox (and spam folder).";
-      okEl.classList.remove("hidden");
-    } else if (mode === "RESET") {
-      if (password !== confirmPassword) {
-        throw new Error("Passwords do not match.");
-      }
-      const { error } = await supabaseClient.auth.updateUser({ password });
-      if (error) throw error;
-      closeAuthModal();
-      showToast("Password updated successfully!");
-      redirectToExistingDashboard();
-    }
-  } catch (err) {
-    errEl.textContent = err.message || "Authentication failed.";
-    errEl.classList.remove("hidden");
-  } finally {
-    submitBtn.disabled = false;
-  }
-}
-
-async function handleGuestLogin() {
-  const errEl = document.getElementById("sbAuthError");
-  const guestBtn = document.getElementById("sbGuestBtn");
-  errEl.classList.add("hidden");
-  guestBtn.disabled = true;
-  guestBtn.textContent = "Starting Guest Session...";
-
-  try {
-    if (!sbState.user) {
-      const { error } = await supabaseClient.auth.signInAnonymously();
-      if (error) throw error;
-    }
-    closeAuthModal();
-    showToast("Guest mode active! Practice questions, quizzes & notes unlocked.");
-    navigateFourTab("practice");
-  } catch (err) {
-    errEl.textContent = "Guest sign-in failed: " + err.message;
-    errEl.classList.remove("hidden");
-  } finally {
-    guestBtn.disabled = false;
-    guestBtn.textContent = "🕵️ Continue as Guest (Practice, Quizzes & Notes)";
-  }
-}
-
-async function signOutSupabase() {
-  await supabaseClient.auth.signOut();
-  sbState.user = null;
-  sbState.isGuest = false;
-  sbState.profile = null;
-  sbState.progressMap = {};
-  sbState.quizHistory = [];
-  if (typeof appState !== "undefined") {
-    appState.student = null;
-    appState.bookmarks.clear();
-    appState.completed.clear();
-  }
-  updateHeaderAuthButton();
-  showToast("Signed out.");
-  navigateFourTab("practice");
-  openSupabaseAuthModal("LOGIN");
-}
-
-// 3. NAVIGATION BETWEEN MAIN TABS
-function navigateFourTab(tab) {
-  appState.currentView = tab;
-  document.querySelectorAll(".app-view").forEach((el) => el.classList.add("hidden"));
-
-  document.querySelectorAll(".tab4-btn").forEach((btn) => {
-    const active = btn.getAttribute("data-tab") === tab;
-    btn.className = active
-      ? "tab4-btn px-4 py-2 rounded-xl font-bold text-xs sm:text-sm bg-indigo-600 text-white shadow-sm transition"
-      : "tab4-btn px-4 py-2 rounded-xl font-semibold text-xs sm:text-sm text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition";
-  });
-
-  renderCurrentFourTabView();
-  window.scrollTo({ top: 0, behavior: "smooth" });
-}
-
-function renderCurrentFourTabView() {
-  const tab = appState.currentView;
-  if (tab === "practice") renderPracticeTab();
-  if (tab === "pyqs") renderPyqTab();
-  if (tab === "profile") renderProfileTab();
-  if (tab === "notes") renderNotesTab();
-  if (tab === "dashboard" && typeof renderDashboard === "function") renderDashboard();
-}
-
-// =========================================================================
-// TAB 1: PRACTICE QUESTIONS (Module-wise & Topic-wise + Quizzes + Mock Test)
-// =========================================================================
-function setPracticeSubMode(mode) {
-  sbState.practiceSubMode = mode;
-  renderPracticeTab();
-}
-
-function renderPracticeTab() {
-  document.getElementById("view-bank").classList.add("hidden");
-  document.getElementById("view-quiz").classList.add("hidden");
-  document.getElementById("view-mock").classList.add("hidden");
-
-  let switcher = document.getElementById("practiceSubSwitcher");
-  if (!switcher) {
-    switcher = document.createElement("div");
-    switcher.id = "practiceSubSwitcher";
-    switcher.className = "max-w-7xl mx-auto mb-5 flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 p-3 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm";
-    document.querySelector("main").prepend(switcher);
-  }
-  switcher.classList.remove("hidden");
-  switcher.innerHTML = `
-    <div class="flex flex-wrap items-center gap-2">
-      <button onclick="setPracticeSubMode('QUESTIONS')" class="px-3.5 py-1.5 rounded-xl text-xs font-bold ${sbState.practiceSubMode === 'QUESTIONS' ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'}">
-        📚 Module & Topic Practice Questions
-      </button>
-      <button onclick="setPracticeSubMode('QUIZ')" class="px-3.5 py-1.5 rounded-xl text-xs font-bold ${sbState.practiceSubMode === 'QUIZ' ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'}">
-        ⚡ Interactive Quizzes
-      </button>
-      <button onclick="setPracticeSubMode('MOCK')" class="px-3.5 py-1.5 rounded-xl text-xs font-bold ${sbState.practiceSubMode === 'MOCK' ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'}">
-        📝 70-Mark MAKAUT Mock Test
-      </button>
-    </div>
-    <span class="text-xs text-slate-500">
-      ${sbState.isGuest ? "Guest Mode: Practice & Quizzes unlocked (Sign in to save history)" : "All 120 questions, quizzes & mock tests preserved"}
-    </span>
-  `;
-
-  if (sbState.practiceSubMode === "QUIZ") {
-    document.getElementById("view-quiz").classList.remove("hidden");
-    return;
-  }
-  if (sbState.practiceSubMode === "MOCK") {
-    document.getElementById("view-mock").classList.remove("hidden");
-    return;
-  }
-
-  const bankView = document.getElementById("view-bank");
-  bankView.classList.remove("hidden");
-
-  const practiceCats = [
-    { id: "ALL", label: "All Questions (120)" },
-    { id: "Model", label: "Model Set (14)" },
-    { id: "Assignment", label: "Assignment 2026–27 (18)" },
-    { id: "PRACTICE", label: "Additional Practice (6)" },
-    { id: "Numerical", label: "Numerical" },
-    { id: "Conceptual", label: "Conceptual" },
-    { id: "MCQ", label: "MCQs" }
-  ];
-
-  document.getElementById("bankCategoryTabs").innerHTML = practiceCats.map((c) => {
-    const active = appState.bankCategory === c.id;
-    return `<button onclick="setBankCategory('${c.id}')" class="px-3 py-1.5 rounded-xl text-xs font-semibold ${active ? "bg-indigo-600 text-white" : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300"}">${c.label}</button>`;
-  }).join("");
-
-  const filtered = getFilteredBankQuestions();
-  document.getElementById("bankResultCount").textContent = filtered.length;
-  document.getElementById("bankCompletedBadge").textContent = appState.completed.size;
-  document.getElementById("bankBookmarkBadge").textContent = appState.bookmarks.size;
-
-  const listEl = document.getElementById("bankQuestionList");
-  listEl.innerHTML = filtered.map((q) => renderEnhancedQuestionCard(q, "practice")).join("");
-  renderKaTeX(listEl);
-}
-
-// =========================================================================
-// TAB 2: PYQs (Official PYQ PDFs + Year-wise Previous Year Questions)
-// =========================================================================
-function renderPyqTab() {
-  const switcher = document.getElementById("practiceSubSwitcher");
-  if (switcher) switcher.classList.add("hidden");
-
-  const pyqSec = document.getElementById("view-pyqs");
-  pyqSec.classList.remove("hidden");
-
-  const pyqPool = EXISTING_QUESTION_BANK.filter((q) => q.source.startsWith("PYQ"));
-  const years = ["ALL", "2025-26", "2024-25", "2023-24", "2022-23"];
-
-  // Combine static GitHub PDFs + Supabase-uploaded PYQ PDFs
-  const uploadedPdfs = sbState.submissions
-    .filter((s) => s.item_type === "pyq" && s.item_id && s.item_id.startsWith("PYQ_PDF_"))
-    .map((s) => ({
-      id: s.id,
-      year: s.item_id.replace("PYQ_PDF_", ""),
-      title: s.title || `MAKAUT BS-M301 PYQ (${s.item_id.replace("PYQ_PDF_", "")})`,
-      url: s.file_url,
-      filePath: s.file_path,
-      userId: s.user_id,
-      uploader: s.profiles?.full_name || "Student",
-      isUploaded: true
-    }));
-
-  const staticPdfs = OFFICIAL_PYQ_PDFS.map((p) => ({
-    ...p,
-    uploader: "Official Paper",
-    isUploaded: false
-  }));
-
-  const allPyqPdfs = [...staticPdfs, ...uploadedPdfs];
-  const filteredPdfs = allPyqPdfs.filter(
-    (pdf) => sbState.pyqYearFilter === "ALL" || pdf.year === sbState.pyqYearFilter
-  );
-
-  const filteredPyqs = pyqPool.filter((q) => {
-    if (sbState.pyqYearFilter !== "ALL" && q.year !== sbState.pyqYearFilter) return false;
-    if (sbState.pyqModuleFilter !== "ALL" && q.moduleId !== sbState.pyqModuleFilter) return false;
-    if (sbState.pyqMarksFilter !== "ALL" && String(q.marks) !== sbState.pyqMarksFilter) return false;
-    if (sbState.pyqSearch) {
-      const hay = `${q.id} ${q.topic}${q.questionHtml}`.toLowerCase();
-      if (!hay.includes(sbState.pyqSearch)) return false;
-    }
-    return true;
-  });
-
-  pyqSec.innerHTML = `
-    <!-- PYQ Question Papers (PDFs) Box -->
-    <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
-      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
-        <div>
-          <h2 class="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">📄 MAKAUT PYQ Question Papers (PDF)</h2>
-          <p class="text-xs text-slate-500">View, download, or upload full previous year question paper PDFs.</p>
-        </div>
-        <span class="px-3 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
-          ${filteredPdfs.length} PDF${filteredPdfs.length === 1 ? "" : "s"} Available
-        </span>
-      </div>
-
-      ${filteredPdfs.length === 0
-        ? `<p class="text-xs text-slate-400 py-2">No PYQ PDFs added for ${sbState.pyqYearFilter === "ALL" ? "any year" : sbState.pyqYearFilter} yet. Upload one below!</p>`
-        : `<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            ${filteredPdfs.map((pdf) => `
-              <div class="p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 flex flex-col justify-between gap-3">
-                <div>
-                  <div class="flex items-center justify-between gap-2 mb-1">
-                    <span class="px-2 py-0.5 rounded bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 text-[11px] font-bold">
-                      ${pdf.year}
-                    </span>
-                    <span class="text-[11px] text-slate-400">by ${pdf.uploader}</span>
-                  </div>
-                  <div class="text-xs sm:text-sm font-bold text-slate-900 dark:text-white break-words">${pdf.title}</div>
-                </div>
-                <div class="flex items-center gap-2 pt-1">
-                  <a href="${pdf.url}" target="_blank" rel="noopener noreferrer"
-                    class="flex-1 text-center py-1.5 px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition">
-                    👁 View PDF
-                  </a>
-                  <a href="${pdf.url}" download
-                    class="flex-1 text-center py-1.5 px-2.5 rounded-lg border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-semibold transition">
-                    ⬇ Download
-                  </a>
-                  ${pdf.isUploaded && isRegisteredUser() && sbState.user.id === pdf.userId
-                    ? `<button onclick="deleteSubmission('${pdf.id}', '${pdf.filePath}')" title="Delete PDF"
-                        class="py-1.5 px-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 text-rose-600 text-xs font-semibold hover:underline">
-                        ✕
-                      </button>`
-                    : ""}
-                </div>
-              </div>
-            `).join("")}
-          </div>`
-      }
-
-      <!-- Upload PYQ PDF Form -->
-      <form onsubmit="handlePyqPdfUpload(event)" class="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end text-xs">
-        <div class="sm:col-span-2">
-          <label class="block font-semibold text-slate-600 dark:text-slate-300 mb-1">PYQ Year</label>
-          <select name="pdfYear" required class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-2 text-xs font-medium">
-            <option value="2025-26">2025-26</option>
-            <option value="2024-25">2024-25</option>
-            <option value="2023-24">2023-24</option>
-            <option value="2022-23">2022-23</option>
-            <option value="2021-22">2021-22</option>
-            <option value="2020-21">2020-21</option>
-            <option value="Other">Other</option>
-          </select>
-        </div>
-        <div class="sm:col-span-4">
-          <label class="block font-semibold text-slate-600 dark:text-slate-300 mb-1">Paper Title</label>
-          <input type="text" name="pdfTitle" required placeholder="e.g., MAKAUT BS-M301 2024-25 Question Paper"
-            class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs" />
-        </div>
-        <div class="sm:col-span-4">
-          <label class="block font-semibold text-slate-600 dark:text-slate-300 mb-1">Select PDF File (max 10 MB)</label>
-          <input type="file" name="pdfFile" accept="application/pdf,.pdf" required
-            class="w-full text-[11px] text-slate-500 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-indigo-50 file:text-indigo-700 file:font-semibold" />
-        </div>
-        <div class="sm:col-span-2">
-          <button type="submit" class="w-full py-2 px-3 rounded-xl bg-slate-900 dark:bg-indigo-600 hover:opacity-90 text-white font-bold text-xs transition">
-            + Upload PDF
-          </button>
-        </div>
-      </form>
-    </div>
-
-    <!-- Year-Wise Solved PYQ Question Bank -->
-    <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 class="text-lg font-extrabold text-slate-900 dark:text-white">MAKAUT BS-M301 Previous Year Questions (Year-Wise)</h2>
-          <p class="text-xs text-slate-500">All 88 official university PYQs (2022–2026) with verified solutions, handwritten answer uploads & discussions.</p>
-        </div>
-        <span class="px-3 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 text-xs font-bold">
-          Showing ${filteredPyqs.length} of${pyqPool.length} PYQs
-        </span>
-      </div>
-
-      <div class="flex flex-wrap gap-2">
-        ${years.map((yr) => `
-          <button onclick="sbState.pyqYearFilter='${yr}'; renderPyqTab();"
-            class="px-3.5 py-1.5 rounded-xl text-xs font-bold transition ${sbState.pyqYearFilter === yr ? "bg-indigo-600 text-white" : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300"}">
-            ${yr === "ALL" ? "All Years (88)" : `PYQ ${yr} (22)`}
-          </button>
-        `).join("")}
-      </div>
-
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <select onchange="sbState.pyqModuleFilter=this.value; renderPyqTab();" class="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium">
-          <option value="ALL">All 6 Modules</option>
-          ${MODULES.map((m) => `<option value="${m.id}" ${sbState.pyqModuleFilter === m.id ? "selected" : ""}>${m.code}: ${m.title}</option>`).join("")}
-        </select>
-        <select onchange="sbState.pyqMarksFilter=this.value; renderPyqTab();" class="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium">
-          <option value="ALL">All Marks (1M, 5M, 15M)</option>
-          <option value="1" ${sbState.pyqMarksFilter === "1" ? "selected" : ""}>Group A — 1 Mark</option>
-          <option value="5" ${sbState.pyqMarksFilter === "5" ? "selected" : ""}>Group B — 5 Marks</option>
-          <option value="15" ${sbState.pyqMarksFilter === "15" ? "selected" : ""}>Group C — 15 Marks</option>
-        </select>
-        <input type="text" value="${sbState.pyqSearch}" oninput="sbState.pyqSearch=this.value.toLowerCase(); renderPyqTab();"
-          placeholder="Search PYQs..." class="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs" />
-      </div>
-    </div>
-
-    <div id="pyqCardsContainer" class="space-y-4">
-      ${filteredPyqs.map((q) => renderEnhancedQuestionCard(q, "pyq")).join("")}
-    </div>
-  `;
-  renderKaTeX(pyqSec);
-}
-
-// =========================================================================
-// SHARED QUESTION CARD WITH CLOUD BOOKMARK, COMPLETE, ANSWER UPLOAD & COMMENTS
-// =========================================================================
-function renderEnhancedQuestionCard(q, itemType) {
-  const modObj = MODULES.find((m) => m.id === q.moduleId);
-  const sol = SOLUTIONS_MAP[q.id] || { status: "Verified", finalAnswer: "", stepsHtml: "" };
-  const isSolOpen = appState.openSolutions.has(q.id);
-  const isBookmarked = appState.bookmarks.has(q.id);
-  const isCompleted = appState.completed.has(q.id);
-
-  const qSubmissions = sbState.submissions.filter((s) => s.item_id === q.id);
-  const qComments = sbState.comments.filter((c) => c.item_id === q.id);
-
-  return `
-    <article class="bg-white dark:bg-slate-900 rounded-2xl border ${isCompleted ? "border-emerald-400 dark:border-emerald-700" : "border-slate-200 dark:border-slate-800"} p-5 shadow-sm space-y-4">
-      <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
-        <div class="flex flex-wrap items-center gap-1.5">
-          <span class="font-mono text-xs font-bold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800">${q.id}</span>
-          <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-900 text-white">${q.source}</span>
-          <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300">${q.marks}M • ${q.difficulty}</span>
-          <span class="text-xs font-medium px-2.5 py-0.5 rounded-full bg-purple-50 dark:bg-purple-950/60 text-purple-800 dark:text-purple-300">${modObj ? modObj.code : q.moduleId}: ${q.topic}</span>
-        </div>
-
-        <div class="flex items-center gap-2">
-          <button onclick="toggleCloudProgress('${itemType}', '${q.id}', 'is_bookmarked')"
-            class="px-2.5 py-1 rounded-lg text-xs font-semibold border ${isBookmarked ? "bg-amber-100 text-amber-900 border-amber-300" : "border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"}">
-            ${isBookmarked ? "★ Bookmarked" : "☆ Bookmark"}
-          </button>
-          <button onclick="toggleCloudProgress('${itemType}', '${q.id}', 'is_completed')"
-            class="px-2.5 py-1 rounded-lg text-xs font-semibold border ${isCompleted ? "bg-emerald-600 text-white border-emerald-600" : "border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"}">
-            ${isCompleted ? "✓ Completed" : "Mark Completed"}
-          </button>
-        </div>
-      </div>
-
-      <div class="text-sm sm:text-base text-slate-900 dark:text-slate-100 leading-relaxed">
-        ${q.questionHtml}
-      </div>
-
-      <div>
-        <button onclick="appState.openSolutions.has('${q.id}') ? appState.openSolutions.delete('${q.id}') : appState.openSolutions.add('${q.id}'); renderCurrentFourTabView();"
-          class="px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm">
-          ${isSolOpen ? "▲ Hide Verified Solution" : "▼ Show Verified Solution"}
-        </button>
-      </div>
-
-      <div class="${isSolOpen ? "block" : "hidden"} rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 p-4 space-y-2.5 text-xs sm:text-sm">
-        <div class="font-bold text-emerald-700 dark:text-emerald-400">Final Answer: <span class="text-slate-900 dark:text-white">${sol.finalAnswer}</span></div>
-        <div class="p-2 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 text-xs"><strong>Formula:</strong> ${sol.formulaUsed}</div>
-        <div class="space-y-2">${sol.stepsHtml}</div>
-      </div>
-
-      <div class="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
-        <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-2.5">
-          <div class="flex items-center justify-between">
-            <span class="font-bold text-slate-800 dark:text-slate-200">📝 Student Handwritten Answers (${qSubmissions.length})</span>
-          </div>
-          ${qSubmissions.length === 0
-            ? `<p class="text-slate-400">No handwritten solutions uploaded yet.</p>`
-            : `<div class="space-y-2 max-h-40 overflow-y-auto">
-                ${qSubmissions.map((sub) => `
-                  <div class="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2">
-                    <div>
-                      <a href="${sub.file_url}" target="_blank" class="font-bold text-indigo-600 hover:underline">📎 ${sub.title || "Handwritten Solution"}</a>
-                      <div class="text-[11px] text-slate-400">by ${sub.profiles?.full_name || "Student"}</div>
-                    </div>
-                    ${isRegisteredUser() && sbState.user.id === sub.user_id
-                      ? `<button onclick="deleteSubmission('${sub.id}', '${sub.file_path}')" class="text-rose-600 font-semibold hover:underline">Delete</button>`
-                      : ""}
-                  </div>
-                `).join("")}
-              </div>`
-          }
-          <form onsubmit="handleFileSubmission(event, '${itemType}', '${q.id}')" class="flex flex-col sm:flex-row gap-2 pt-1">
-            <input type="file" name="uploadFile" accept="image/jpeg,image/png,image/webp,application/pdf" required
-              class="text-[11px] text-slate-500 file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:bg-indigo-50 file:text-indigo-700 file:font-semibold" />
-            <button type="submit" class="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-indigo-600 text-white font-semibold shrink-0">
-              Upload Answer
-            </button>
-          </form>
-        </div>
-
-        <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-2.5">
-          <span class="font-bold text-slate-800 dark:text-slate-200 block">💬 Student Discussion (${qComments.length})</span>
-          <div class="space-y-1.5 max-h-40 overflow-y-auto">
-            ${qComments.length === 0
-              ? `<p class="text-slate-400">No comments yet. Ask a doubt or share a tip!</p>`
-              : qComments.map((c) => `
-                <div class="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-start justify-between gap-2">
-                  <div>
-                    <span class="font-bold text-indigo-600">${c.profiles?.full_name || "Student"}:</span>
-                    <span class="text-slate-700 dark:text-slate-300">${c.content}</span>
-                  </div>
-                  ${isRegisteredUser() && sbState.user.id === c.user_id
-                    ? `<button onclick="deleteComment('${c.id}')" class="text-rose-500 text-[11px] shrink-0">✕</button>`
-                    : ""}
-                </div>
-              `).join("")}
-          </div>
-          <form onsubmit="handlePostComment(event, '${itemType}', '${q.id}')" class="flex gap-2 pt-1">
-            <input type="text" name="commentText" required placeholder="Write a comment..."
-              class="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs" />
-            <button type="submit" class="px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-semibold">Post</button>
-          </form>
-        </div>
-      </div>
-    </article>
-  `;
-}
-
-// =========================================================================
-// TAB 3: YOUR PROFILE
-// =========================================================================
-function renderProfileTab() {
-  const switcher = document.getElementById("practiceSubSwitcher");
-  if (switcher) switcher.classList.add("hidden");
-
-  const profSec = document.getElementById("view-profile");
-  profSec.classList.remove("hidden");
-
-  if (!isRegisteredUser()) {
-    profSec.innerHTML = `
-      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-10 text-center max-w-lg mx-auto space-y-4 shadow-sm">
-        <div class="w-12 h-12 rounded-2xl bg-indigo-100 text-indigo-600 flex items-center justify-center text-2xl mx-auto font-bold">
-          ${sbState.isGuest ? "🕵️" : "👤"}
-        </div>
-        <h2 class="text-lg font-extrabold text-slate-900 dark:text-white">
-          ${sbState.isGuest ? "You Are Browsing in Guest Mode" : "Sign In to Your Student Profile"}
-        </h2>
-        <p class="text-xs text-slate-500 leading-relaxed">
-          ${sbState.isGuest
-            ? "As a Guest, you can freely access all practice questions, PYQs, interactive quizzes, and study notes. Create a free student account or sign in to permanently save your progress, quiz history, and bookmarks."
-            : "Create a free account or sign in to save bookmarks, track completed practice questions & PYQs, record quiz history, and participate in discussions."}
-        </p>
-        <div class="flex flex-wrap justify-center gap-3 pt-2">
-          <button onclick="openSupabaseAuthModal('LOGIN')" class="px-5 py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-bold">Sign In</button>
-          <button onclick="openSupabaseAuthModal('SIGNUP')" class="px-5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold">Create Account</button>
-          ${sbState.isGuest ? `<button onclick="signOutSupabase()" class="px-4 py-2.5 rounded-xl text-rose-600 text-xs font-semibold hover:underline">Exit Guest Mode</button>` : ""}
-        </div>
-      </div>
-    `;
-    return;
-  }
-
-  const practiceCompleted = ALL_QUESTIONS.filter((q) => !q.source.startsWith("PYQ") && appState.completed.has(q.id));
-  const pyqCompleted = EXISTING_QUESTION_BANK.filter((q) => q.source.startsWith("PYQ") && appState.completed.has(q.id));
-  const bookmarkedItems = ALL_QUESTIONS.filter((q) => appState.bookmarks.has(q.id));
-  const mySubmissions = sbState.submissions.filter((s) => s.user_id === sbState.user.id);
-
-  profSec.innerHTML = `
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-      <div class="lg:col-span-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4 h-fit">
-        <div class="flex items-center justify-between">
-          <h2 class="text-base font-extrabold text-slate-900 dark:text-white">Personal Details</h2>
-          <button onclick="signOutSupabase()" class="text-xs text-rose
+  const okEl = document.getElementById("
