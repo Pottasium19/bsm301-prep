@@ -2,7 +2,13 @@
 // SUPABASE BACKEND + AUTHENTICATION & UI CONTROLLER (BS-M301)
 // Preserves all 120 questions, solutions, formulas, quizzes & mock tests
 // =========================================================================
-
+const OFFICIAL_PYQ_PDFS = [
+  { year: "2025-26", title: "MAKAUT BS-M301 Question Paper 2025–26", file: "./2025-26.pdf" },
+  { year: "2024-25", title: "MAKAUT BS-M301 Question Paper 2024–25 (Copy 1)", file: "./2024-25%20(1).pdf" },
+  { year: "2024-25", title: "MAKAUT BS-M301 Question Paper 2024–25", file: "./2024-25.pdf" },
+  { year: "2023-24", title: "MAKAUT BS-M301 Question Paper 2023–24", file: "./2023-24.pdf" },
+  { year: "2022-23", title: "MAKAUT BS-M301 Question Paper 2022–23", file: "./2022-23.pdf" }
+];
 const sbState = {
   user: null,
   isGuest: false,
@@ -190,19 +196,19 @@ function buildFourTabShell() {
   const nav = document.getElementById("mainNav");
   nav.innerHTML = `
     <button data-tab="practice" onclick="navigateFourTab('practice')" class="tab4-btn px-4 py-2 rounded-xl font-bold text-xs sm:text-sm transition">
-      1. Practice Questions
+1. Practice Questions
     </button>
     <button data-tab="pyqs" onclick="navigateFourTab('pyqs')" class="tab4-btn px-4 py-2 rounded-xl font-bold text-xs sm:text-sm transition">
-      2. PYQs
+2. PYQs
     </button>
     <button data-tab="profile" onclick="navigateFourTab('profile')" class="tab4-btn px-4 py-2 rounded-xl font-bold text-xs sm:text-sm transition">
-      3. Your Profile
+3. Your Profile
     </button>
     <button data-tab="notes" onclick="navigateFourTab('notes')" class="tab4-btn px-4 py-2 rounded-xl font-bold text-xs sm:text-sm transition">
-      4. Notes
+4. Notes
     </button>
     <button data-tab="dashboard" onclick="redirectToExistingDashboard()" class="tab4-btn px-4 py-2 rounded-xl font-bold text-xs sm:text-sm transition">
-      5. Dashboard
+5. Dashboard
     </button>
   `;
 
@@ -577,7 +583,7 @@ function renderPracticeTab() {
 }
 
 // =========================================================================
-// TAB 2: PYQs (Year-wise Previous Year Questions)
+// TAB 2: PYQs (Official PYQ PDFs + Year-wise Previous Year Questions)
 // =========================================================================
 function renderPyqTab() {
   const switcher = document.getElementById("practiceSubSwitcher");
@@ -588,6 +594,10 @@ function renderPyqTab() {
 
   const pyqPool = EXISTING_QUESTION_BANK.filter((q) => q.source.startsWith("PYQ"));
   const years = ["ALL", "2025-26", "2024-25", "2023-24", "2022-23"];
+
+  const filteredPdfs = OFFICIAL_PYQ_PDFS.filter(
+    (p) => sbState.pyqYearFilter === "ALL" || p.year === sbState.pyqYearFilter
+  );
 
   const filteredPyqs = pyqPool.filter((q) => {
     if (sbState.pyqYearFilter !== "ALL" && q.year !== sbState.pyqYearFilter) return false;
@@ -601,6 +611,38 @@ function renderPyqTab() {
   });
 
   pyqSec.innerHTML = `
+    <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">📄 MAKAUT PYQ Question Papers (PDF)</h2>
+          <p class="text-xs text-slate-500">View or download official previous year question paper PDFs.</p>
+        </div>
+        <span class="px-3 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
+          ${filteredPdfs.length} PDF${filteredPdfs.length === 1 ? "" : "s"}
+        </span>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+        ${filteredPdfs.map((pdf) => `
+          <div class="p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 flex flex-col justify-between gap-3">
+            <div>
+              <span class="px-2 py-0.5 rounded bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 text-[11px] font-bold">${pdf.year}</span>
+              <div class="text-xs sm:text-sm font-bold text-slate-900 dark:text-white mt-1.5">${pdf.title}</div>
+            </div>
+            <div class="flex gap-2">
+              <a href="${pdf.file}" target="_blank" rel="noopener noreferrer"
+                class="flex-1 text-center py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold">
+                View
+              </a>
+              <a href="${pdf.file}" download
+                class="flex-1 text-center py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 text-xs font-semibold">
+                Download
+              </a>
+            </div>
+          </div>
+        `).join("")}
+      </div>
+    </div>
+
     <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
