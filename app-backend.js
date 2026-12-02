@@ -5,7 +5,6 @@
 const OFFICIAL_PYQ_PDFS = [
   { year: "2025-26", title: "MAKAUT BS-M301 Question Paper 2025–26", file: "./2025-26.pdf" },
   { year: "2024-25", title: "MAKAUT BS-M301 Question Paper 2024–25 (Copy 1)", file: "./2024-25%20(1).pdf" },
-  { year: "2024-25", title: "MAKAUT BS-M301 Question Paper 2024–25", file: "./2024-25.pdf" },
   { year: "2023-24", title: "MAKAUT BS-M301 Question Paper 2023–24", file: "./2023-24.pdf" },
   { year: "2022-23", title: "MAKAUT BS-M301 Question Paper 2022–23", file: "./2022-23.pdf" }
 ];
