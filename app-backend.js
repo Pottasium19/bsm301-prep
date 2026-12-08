@@ -1,6 +1,7 @@
 // =========================================================================
 // SUPABASE BACKEND + AUTHENTICATION & UI CONTROLLER (BS-M301)
 // Preserves all 120 questions, solutions, formulas, quizzes & mock tests
+// + Auto-loads extra questions & PYQs from Supabase `questions` table
 // =========================================================================
 const OFFICIAL_PYQ_PDFS = [
   { year: "2025-26", title: "MAKAUT BS-M301 Question Paper 2025–26", file: "./2025-26.pdf" },
@@ -8,6 +9,7 @@ const OFFICIAL_PYQ_PDFS = [
   { year: "2023-24", title: "MAKAUT BS-M301 Question Paper 2023–24", file: "./2023-24.pdf" },
   { year: "2022-23", title: "MAKAUT BS-M301 Question Paper 2022–23", file: "./2022-23.pdf" }
 ];
+
 const sbState = {
   user: null,
   isGuest: false,
@@ -76,7 +78,6 @@ async function initSupabaseApp() {
 }
 
 function redirectToExistingDashboard() {
-  // Hide sub-switchers from the 4-tab bar and open the existing Student Dashboard view
   const pSw = document.getElementById("practiceSubSwitcher");
   const nSw = document.getElementById("notesSubSwitcher");
   if (pSw) pSw.classList.add("hidden");
@@ -107,6 +108,43 @@ async function loadAllBackendData() {
     .select("*, profiles(full_name)")
     .order("created_at", { ascending: true });
   sbState.comments = comms || [];
+
+  // Fetch extra questions stored in Supabase `questions` table
+  const { data: dbQuestions } = await supabaseClient
+    .from("questions")
+    .select("*")
+    .order("created_at", { ascending: true });
+
+  (dbQuestions || []).forEach((row) => {
+    if (!ALL_QUESTIONS.some((q) => q.id === row.id)) {
+      const qObj = {
+        id: row.id,
+        source: row.source,
+        year: row.year,
+        paperSection: row.paper_section,
+        questionNumber: row.question_number,
+        moduleId: row.module_id,
+        topic: row.topic,
+        marks: row.marks,
+        difficulty: row.difficulty,
+        qType: row.q_type,
+        questionHtml: row.question_html
+      };
+      ALL_QUESTIONS.push(qObj);
+      if (row.source.startsWith("PYQ")) {
+        EXISTING_QUESTION_BANK.push(qObj);
+      } else {
+        ADDITIONAL_PRACTICE_QUESTIONS.push(qObj);
+      }
+      SOLUTIONS_MAP[row.id] = {
+        status: "Verified",
+        finalAnswer: row.final_answer,
+        formulaUsed: row.formula_used || "",
+        stepsHtml: row.steps_html,
+        examTips: row.exam_tips || ""
+      };
+    }
+  });
 
   if (isRegisteredUser()) {
     // Ensure profile exists & load it
@@ -190,24 +228,24 @@ function updateHeaderAuthButton() {
   }
 }
 
-// 2. BUILD THE 4 MAIN TABS UI SHELL & COMPLETE AUTH MODAL
+// 2. BUILD THE MAIN TABS UI SHELL & COMPLETE AUTH MODAL
 function buildFourTabShell() {
   const nav = document.getElementById("mainNav");
   nav.innerHTML = `
     <button data-tab="practice" onclick="navigateFourTab('practice')" class="tab4-btn px-4 py-2 rounded-xl font-bold text-xs sm:text-sm transition">
-1. Practice Questions
+      1. Practice Questions
     </button>
     <button data-tab="pyqs" onclick="navigateFourTab('pyqs')" class="tab4-btn px-4 py-2 rounded-xl font-bold text-xs sm:text-sm transition">
-2. PYQs
+      2. PYQs
     </button>
     <button data-tab="profile" onclick="navigateFourTab('profile')" class="tab4-btn px-4 py-2 rounded-xl font-bold text-xs sm:text-sm transition">
-3. Your Profile
+      3. Your Profile
     </button>
     <button data-tab="notes" onclick="navigateFourTab('notes')" class="tab4-btn px-4 py-2 rounded-xl font-bold text-xs sm:text-sm transition">
-4. Notes
+      4. Notes
     </button>
     <button data-tab="dashboard" onclick="redirectToExistingDashboard()" class="tab4-btn px-4 py-2 rounded-xl font-bold text-xs sm:text-sm transition">
-5. Dashboard
+      5. Dashboard
     </button>
   `;
 
@@ -388,7 +426,6 @@ async function handleSupabaseAuthSubmit(e) {
 
   try {
     if (mode === "SIGNUP") {
-      // If currently signed in as guest, sign out first so a clean registered user is created
       if (sbState.isGuest) {
         await supabaseClient.auth.signOut();
       }
@@ -481,7 +518,7 @@ async function signOutSupabase() {
   openSupabaseAuthModal("LOGIN");
 }
 
-// 3. NAVIGATION BETWEEN THE 4 MAIN TABS
+// 3. NAVIGATION BETWEEN TABS
 function navigateFourTab(tab) {
   appState.currentView = tab;
   document.querySelectorAll(".app-view").forEach((el) => el.classList.add("hidden"));
@@ -540,7 +577,7 @@ function renderPracticeTab() {
       </button>
     </div>
     <span class="text-xs text-slate-500">
-      ${sbState.isGuest ? "Guest Mode: Practice & Quizzes unlocked (Sign in to save history)" : "All 120 questions, quizzes & mock tests preserved"}
+      ${sbState.isGuest ? "Guest Mode: Practice & Quizzes unlocked (Sign in to save history)" : `All ${ALL_QUESTIONS.length} questions, quizzes & mock tests live`}
     </span>
   `;
 
@@ -557,10 +594,10 @@ function renderPracticeTab() {
   bankView.classList.remove("hidden");
 
   const practiceCats = [
-    { id: "ALL", label: "All Questions (120)" },
+    { id: "ALL", label: `All Questions (${EXISTING_QUESTION_BANK.length})` },
     { id: "Model", label: "Model Set (14)" },
     { id: "Assignment", label: "Assignment 2026–27 (18)" },
-    { id: "PRACTICE", label: "Additional Practice (6)" },
+    { id: "PRACTICE", label: `Additional Practice (${ADDITIONAL_PRACTICE_QUESTIONS.length})` },
     { id: "Numerical", label: "Numerical" },
     { id: "Conceptual", label: "Conceptual" },
     { id: "MCQ", label: "MCQs" }
@@ -592,7 +629,7 @@ function renderPyqTab() {
   pyqSec.classList.remove("hidden");
 
   const pyqPool = EXISTING_QUESTION_BANK.filter((q) => q.source.startsWith("PYQ"));
-  const years = ["ALL", "2025-26", "2024-25", "2023-24", "2022-23"];
+  const years = ["ALL", "2025-26", "2024-25", "2023-24", "2022-23", "2019-20"];
 
   const filteredPdfs = OFFICIAL_PYQ_PDFS.filter(
     (p) => sbState.pyqYearFilter === "ALL" || p.year === sbState.pyqYearFilter
@@ -646,7 +683,7 @@ function renderPyqTab() {
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 class="text-lg font-extrabold text-slate-900 dark:text-white">MAKAUT BS-M301 Previous Year Questions (Year-Wise)</h2>
-          <p class="text-xs text-slate-500">All 88 official university PYQs (2022–2026) with verified solutions, handwritten answer uploads & discussions.</p>
+          <p class="text-xs text-slate-500">All ${pyqPool.length} official university PYQs with verified solutions, handwritten answer uploads & discussions.</p>
         </div>
         <span class="px-3 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 text-xs font-bold">
           Showing ${filteredPyqs.length} of ${pyqPool.length} PYQs
@@ -657,7 +694,7 @@ function renderPyqTab() {
         ${years.map((yr) => `
           <button onclick="sbState.pyqYearFilter='${yr}'; renderPyqTab();"
             class="px-3.5 py-1.5 rounded-xl text-xs font-bold transition ${sbState.pyqYearFilter === yr ? "bg-indigo-600 text-white" : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300"}">
-            ${yr === "ALL" ? "All Years (88)" : `PYQ ${yr} (22)`}
+            ${yr === "ALL" ? `All Years (${pyqPool.length})` : `PYQ ${yr} (${pyqPool.filter((q) => q.year === yr).length})`}
           </button>
         `).join("")}
       </div>
@@ -1047,7 +1084,7 @@ async function saveCloudQuizResult(scope, score, totalQuestions, accuracy, solve
 
   if (solvedQuestionIds.length > 0) {
     const rows = solvedQuestionIds.map((qId) => {
-      const itemType = qId.startsWith("2") ? "pyq" : "practice";
+      const itemType = qId.startsWith("2") || qId.startsWith("19") ? "pyq" : "practice";
       const existing = sbState.progressMap[`${itemType}_${qId}`];
       return {
         user_id: sbState.user.id,
